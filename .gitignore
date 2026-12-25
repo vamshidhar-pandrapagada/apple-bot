@@ -4,3 +4,4 @@ __pycache__/
 video/shots/
 video/frames/
 video/encode
+lab/notebook.json
