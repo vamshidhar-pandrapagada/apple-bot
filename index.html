@@ -15,8 +15,10 @@
   .top { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 24px; }
   #count { font-weight:600; font-variant-numeric:tabular-nums; }
   svg { width:100%; height:auto; display:block; }
-  .views { display:grid; gap:16px; }
+  .views { display:grid; gap:16px; grid-template-columns:minmax(0,3fr) minmax(0,2fr); align-items:start; }
+  .views > :first-child, .views:has(#eyes[hidden]) > * { grid-column:1/-1; }
   figure { margin:0; } figcaption { font-size:14px; color:var(--muted); margin-top:6px; }
+  #view { width:100%; display:block; border-radius:8px; aspect-ratio:640/480; background:#12262f; }
   #film { width:100%; display:block; border-radius:8px; aspect-ratio:640/420; background:#dbe7ec; }
   .setup { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   select { font:inherit; padding:8px 10px; border:1px solid #8ba4b0; border-radius:8px; background:#fff; color:inherit; }
@@ -54,7 +56,6 @@
   :is(button,input,select):focus-visible { outline:3px solid var(--glow); outline-offset:1px; }
   @media (min-width:861px) { .views { max-width:760px; } }
   @media (max-width:860px) {
-    .views { grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); align-items:start; }
     main { grid-template-columns:1fr; } .scene { padding:16px; }
     .chat { height:max(300px, calc(100vh - 480px)); position:static; border-left:0; border-top:1px solid var(--line); }
   }
@@ -75,7 +76,8 @@
         <option value="none">nothing wrong</option>
         <option value="oily">oily door handle</option>
         <option value="jammed">door jammed shut</option>
-        <option value="misplaced">handle 4 cm from where the robot thinks</option>
+        <option value="misplaced">handle 4 cm from where the plan says</option>
+        <option value="dark">dark kitchen</option>
         <option value="wet">wet, slippery apple</option>
       </select>
       <label for="help">Lend a hand</label>
@@ -83,7 +85,7 @@
         <option value="">choose…</option>
         <option value="wipe">wipe the handle</option>
         <option value="free">free the stuck door</option>
-        <option value="mark">mark where the handle is</option>
+        <option value="light">turn on the light</option>
         <option value="crack">open the door a little</option>
         <option value="open">open the door fully</option>
         <option value="dry">dry the apple</option>
@@ -95,6 +97,8 @@
         <figcaption>What the robot is considering. The apple shows where you hid it; the robot can't see that.</figcaption></figure>
       <figure><img id="film" alt="Simulated robot arm in front of the kitchen cabinets">
         <figcaption id="caption"></figcaption></figure>
+      <figure id="eyes" hidden><img id="view" alt="Picture from the robot's own camera">
+        <figcaption id="seen" aria-live="polite"></figcaption></figure>
     </div>
     <p class="note" id="note">Before you start, click any cabinet to hide the apple there. If the robot asks for help, pick something under "Lend a hand", then tell it. Each choice does only what it says, so the wrong help won't work.</p>
   </section>
@@ -189,7 +193,7 @@ async function reset(appleIn) {
   round++;
   try { kitchen = await post("/reset", appleIn ? { apple_in:appleIn } : {}); }
   catch (e) { add("error", e.message); return; }
-  started = carrying = false; $("trouble").value = "none"; $("film").src = jpeg(kitchen.still); $("caption").textContent = READY; draw(); shortlist(Object.keys(kitchen.cabinets).map(Number), []);
+  started = carrying = false; $("trouble").value = "none"; $("film").src = jpeg(kitchen.still); $("caption").textContent = READY; $("eyes").hidden = true; draw(); shortlist(Object.keys(kitchen.cabinets).map(Number), []);
   $("log").replaceChildren(); $("say").value = "Get me an apple"; setBusy(false);
 }
 
@@ -198,17 +202,22 @@ const SPEED = 2;
 async function play(step) {
   const mine = round;
   $("caption").textContent = `Shown at ${SPEED}x speed`;
-  for (const f of step.film) { if (mine !== round) return; $("film").src = jpeg(f); await new Promise(r => setTimeout(r, 1000 / kitchen.fps / SPEED)); }
-  $("caption").textContent = `The door swung ${Math.max(0, Math.round(step.angle))} degrees` + (step.pull >= 1 ? ` with a pull of up to ${Math.round(step.pull)} newtons` : "") + (step.closed_again ? ", then the arm shut it again." : { fetched:". The arm is holding the apple.", dropped:". The apple slipped out of the gripper.", missed:". The gripper came up empty." }[step.item] || ".");
+  const views = [...step.views];
+  const look = v => { $("eyes").hidden = false; $("view").src = jpeg(v.picture); $("seen").textContent = `The robot's own camera: "${v.say}"`; };
+  for (const [i, f] of step.film.entries()) { if (mine !== round) return; while (views.length && views[0].at <= i) look(views.shift()); $("film").src = jpeg(f); await new Promise(r => setTimeout(r, 1000 / kitchen.fps / SPEED)); }
+  views.forEach(look);
+  $("caption").textContent = `The door swung ${Math.max(0, Math.round(step.angle))} degrees` + (step.pull >= 1 ? ` with a pull of up to ${Math.round(step.pull)} newtons` : "") + (step.closed_again ? ", then the arm shut it again." : { fetched:". The arm is holding the apple.", dropped:". The apple slipped out of the gripper.", missed:". The gripper came up empty.", beyond:". The apple is out of reach." }[step.item] || ".");
 }
 
+const WHY = { slipped:"The door did not open: the handle slid out of the gripper.", missed:"The door did not open: the gripper closed on nothing.",
+  stuck:"The door did not open fully.", unseen:"The door did not open: the robot couldn't see the handle.", opened:"The door is open, but the robot couldn't see inside." };
 async function openDoor(step) {
   const s = spot(step.cabinet), el = $("cab" + step.cabinet), upper = s.y === UP;
   robotTo(s.x + 50); await wait(950);
   const arm = $("arm"), ky = upper ? s.y + 122 : s.y + 28;
   Object.entries({ x1:s.x+50, y1:upper ? 400 : 450, x2:s.x+88, y2:ky, opacity:1 }).forEach(([k, v]) => arm.setAttribute(k, v));
   await play(step);
-  if (!step.inside) { arm.setAttribute("opacity", 0); add("event", `The door did not open (${step.outcome}).`); return; }
+  if (!step.inside) { arm.setAttribute("opacity", 0); add("event", WHY[step.outcome]); return; }
   const inside = el.querySelector(".inside");
   if (step.inside !== "an apple") inside.textContent = step.inside;
   el.classList.add("open"); await wait(700); arm.setAttribute("opacity", 0);
@@ -216,6 +225,7 @@ async function openDoor(step) {
   if (step.item === "fetched") { carrying = true; appleTo(s.x + 50, 480); }
   if (step.item === "dropped") add("event", "The apple slipped out of the gripper.");
   if (step.item === "missed") add("event", "The gripper came up empty.");
+  if (step.item === "beyond") add("event", "The robot can see the apple but can't reach it.");
 }
 
 async function talk(heard) {
@@ -244,7 +254,7 @@ $("form").onsubmit = e => { e.preventDefault(); const t = $("say").value.trim();
   if (!t || busy) return; $("say").value = ""; add("person", t); talk(t); };
 $("again").onclick = () => reset();
 $("trouble").onchange = async e => { try { await post("/trouble", { trouble:e.target.value }); } catch (err) { add("error", err.message); } };
-const HELPED = { wipe:"I've wiped the handle", free:"I've freed the door, it was stuck", mark:"I've marked where the handle is", crack:"I've opened the door a little",
+const HELPED = { wipe:"I've wiped the handle", free:"I've freed the door, it was stuck", light:"I've turned on the light", crack:"I've opened the door a little",
   open:"I've opened the door for you", dry:"I've dried the apple", front:"I've moved the apple to the front" };
 $("help").onchange = async e => {
   const action = e.target.value; e.target.value = "";

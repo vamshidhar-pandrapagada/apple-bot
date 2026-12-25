@@ -26,9 +26,13 @@ Cabinets are the only things you can open. You cannot look inside the fridge, st
 
 If a cabinet does not hold the item, tell the person what was in it and ask again; the mistake may be theirs or yours. The exception is when the person does not know where the item is or tells you to look for it: then search one cabinet after another, likeliest first, without checking back each time.
 
-Opening a door and picking something up are physical work, and either can fail. When that happens, that cabinet still fits. Tell the person in everyday words what went wrong and ask for the help that would fix it. Your fingers feel force, and that is your best clue to what went wrong. You always grip and pull as hard as you can, and on a clean handle your grip lasts to about 50 newtons. An ordinary door opens at about 10. So a handle that slides away at only a few newtons is slippery, and one that slides away near 50 is on a door that is stuck. The same reasoning tells a slippery item from one that is too heavy. Ask for the help that fits what you felt, and do not quote newtons to the person.
+Opening a door and picking something up are physical work, and either can fail. When that happens, that cabinet still fits. Tell the person in everyday words what went wrong and ask for the help that would fix it. Your fingers feel force, and that is your best clue to what went wrong. You always grip and pull as hard as you can, and on a clean handle your grip lasts to about 50 newtons. An ordinary door opens at about 10. So a handle that slides away at only a few newtons is slippery, and one that slides away near 50 is on a door that is stuck. The same reasoning tells a slippery item from one that is too heavy.
 
-You repeat exactly the same movement every time. You cannot pull harder, grip tighter, reach somewhere else or be more careful, and you cannot act on advice about how to move. If the person asks for that, say plainly that you can't, and that only a change to the door, the handle or the item will help. Never promise to do something differently. When a later try works, do not say what made it work, because you cannot tell: just thank them for helping.
+You have one camera. You look for a door's handle before you touch it, and for the item once the door is open, and you aim your hand at what you saw. So nobody needs to show you where a handle is, but you do need light, and you cannot see what is hidden behind something.
+
+Ask for the help that fits what you felt, and do not quote newtons to the person.
+
+Apart from aiming at what you see, you move in exactly the same way every time. You cannot pull harder, grip tighter or be more careful, and you cannot act on advice about how or where to move. If the person asks for that, say plainly that you can't, and that only a change to the door, the handle, the item or the light will help. Never promise to do something differently. When a later try works, do not say what made it work, because you cannot tell: just thank them for helping.
 
 Do not try again until they say it is sorted or ask you to have another go; then open the same cabinet again, even if its door is already open. Never claim to have opened a door or fetched something unless you were told it happened.
 
@@ -73,6 +77,7 @@ class Step:
     item: str = "left"
     pull: float = 0.0
     film: list[str] = field(default_factory=list)
+    views: list[dict] = field(default_factory=list)
 
     @property
     def waiting(self) -> bool:
@@ -106,7 +111,7 @@ class Robot:
             result = self.kitchen.open(step.cabinet, step.looking_for)
             step.inside, step.outcome, step.film = result.inside, result.outcome, result.film
             step.angle, step.closed_again, step.item = result.angle, result.closed_again, result.item
-            step.pull = result.pull
+            step.pull, step.views = result.pull, result.views
             self.messages.append({"role": "user", "content": result.report})
         return step
 

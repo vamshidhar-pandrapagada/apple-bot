@@ -42,9 +42,10 @@ class Opening:
     outcome: str = "opened"
     angle: float = 90.0                             # degrees the door swung
     closed_again: bool = False
-    item: str = "left"                              # the wanted item: left, fetched, missed or dropped
+    item: str = "left"                              # the wanted item: left, unseen, beyond, fetched, missed or dropped
     pull: float = 0.0                               # newtons, the hardest the arm pulled on the handle
     film: list[str] = field(default_factory=list)   # JPEG frames, base64
+    views: list[dict] = field(default_factory=list) # what the robot's own camera saw, and at which frame
 
 
 class Kitchen:
@@ -64,7 +65,7 @@ class Kitchen:
         word = looking_for.lower().strip().rstrip("s")
         wanted = bool(word) and word in contents
         if self.arm:
-            result = self.arm.open(cabinet, contents, wanted)
+            result = self.arm.open(cabinet, contents, word)
         else:
             result = Opening(contents, f"You opened cabinet {cabinet}. Inside: {contents}."
                              + (" You picked it up and are holding it." if wanted else ""),

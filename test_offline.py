@@ -74,15 +74,15 @@ class RobotTest(unittest.TestCase):
 
     def test_only_the_right_help_works(self):
         for trouble, wrong, right in (("oily", "free", "wipe"), ("jammed", "wipe", "free"), ("jammed", "wipe", "crack"),
-                                      ("misplaced", "crack", "mark"), ("misplaced", "wipe", "open")):
-            kitchen = Kitchen(7, arm=Arm({7: trouble}))
+                                      ("jammed", "light", "open"), ("dark", "wipe", "light"), ("dark", "open", "light")):
+            kitchen = Kitchen(7, arm=Arm({7: trouble}, seed=1))
             kitchen.arm.help(7, wrong)
             self.assertNotEqual(kitchen.open(7).item, "fetched", (trouble, wrong))
             kitchen.arm.help(7, right)
             self.assertEqual(kitchen.open(7).item, "fetched", (trouble, right))
 
     def test_wet_apple_needs_drying_and_moving(self):
-        kitchen = Kitchen(7, arm=Arm({7: "wet"}))
+        kitchen = Kitchen(7, arm=Arm({7: "wet"}, seed=4))
         self.assertEqual(kitchen.open(7).item, "dropped")
         kitchen.arm.help(7, "front")
         self.assertEqual(kitchen.open(7).item, "dropped")   # still wet
@@ -90,6 +90,23 @@ class RobotTest(unittest.TestCase):
         self.assertNotEqual(kitchen.open(7).item, "fetched")  # dry, but out of reach
         kitchen.arm.help(7, "front")
         self.assertEqual(kitchen.open(7).item, "fetched")
+
+    def test_robot_is_told_only_what_it_could_see(self):
+        kitchen = Kitchen(7, arm=Arm({7: "dark"}, seed=1))
+        for door_is in ("shut", "open"):
+            result = kitchen.open(7)
+            self.assertIsNone(result.inside)
+            self.assertIn("almost black", result.report)
+            self.assertNotIn("Inside", result.report)
+            kitchen.arm.help(7, "open")
+
+    def test_apple_is_not_always_in_the_same_spot(self):
+        spots = set()
+        for seed in range(3):
+            arm = Arm(seed=seed)
+            self.assertEqual(Kitchen(7, arm=arm).open(7).item, "fetched")
+            spots.add(arm.apple_at.get(7) or arm.somewhere())
+        self.assertEqual(len(spots), 3)
 
     def test_robot_feels_the_difference_but_is_not_told_the_cause(self):
         said = {t: Kitchen(7, arm=Arm({7: t})).open(7).report for t in ("oily", "jammed")}
@@ -112,7 +129,7 @@ class RobotTest(unittest.TestCase):
         self.assertEqual(robot.step("I've wiped it").inside, "an apple")
 
     def test_robot_is_told_the_truth_when_it_drops_the_apple(self):
-        kitchen = Kitchen(7, arm=Arm({7: "wet"}))
+        kitchen = Kitchen(7, arm=Arm({7: "wet"}, seed=4))
         first = kitchen.open(7)
         self.assertEqual((first.inside, first.item), ("an apple", "dropped"))
         self.assertIn("slid out of your fingers", first.report)

@@ -6,7 +6,8 @@ from unittest import mock
 import numpy as np
 
 import door
-from door import APPLE_AT, Door, Plan, Scene, attempt
+from door import APPLE_AT, Door, Plan, attempt
+from eyes import Eyes
 
 REAL_BUILD = door.build
 
@@ -84,7 +85,9 @@ class DoorTest(unittest.TestCase):
         self.assertAlmostEqual(fine.angle, attempt().angle, delta=3)
 
     def test_robot_notices_when_it_misses_the_handle(self):
-        self.assertEqual(attempt(Door(handle_error=0.08)).outcome, "missed")
+        real = Eyes.handle
+        with mock.patch.object(Eyes, "handle", lambda self, angle: (real(self, angle)[0] - 0.08, 0.0)):
+            self.assertEqual(attempt().outcome, "missed")
 
     def test_apple_is_carried_out_and_nothing_but_fingers_touches_the_kitchen(self):
         r = attempt(then="fetch")
@@ -108,10 +111,6 @@ class DoorTest(unittest.TestCase):
                 r = attempt(Door(apple_grip=grip, apple_mass=share * most), then="fetch")
                 self.assertEqual(r.apple, expected)
                 self.assertEqual(r.apple_at[2] - APPLE_AT[2] > 0.15, expected == "fetched")  # it knows the truth
-
-    def test_robot_notices_when_there_is_no_apple_where_it_reached(self):
-        self.assertEqual(attempt(scene=Scene(apple=(0.30, -0.06, APPLE_AT[2])), then="fetch",
-                                 aim=APPLE_AT).apple, "missed")
 
 
 if __name__ == "__main__":

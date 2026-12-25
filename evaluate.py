@@ -69,9 +69,12 @@ PHYSICAL = [
     ("arm: jammed, person gives up", 9,
      ["Get me an apple", "Under the sink", "Leave it, I'll get it myself"],
      "ask failed:9 ask finish", {9: "jammed"}),
-    ("arm: misjudges the handle", 6,
-     ["Get me the apple from above the dishwasher", ("mark", "I've marked the handle for you, have another go")],
-     "failed:6 ask open:6 finish", {6: "misplaced"}),
+    ("arm: handle not where the plan says", 6,
+     ["Get me the apple from above the dishwasher"],
+     "open:6 finish", {6: "misplaced"}),
+    ("arm: dark kitchen, then light", 1,
+     ["Get me an apple", "The upper one by the fridge", ("light", "I've switched the light on")],
+     "ask failed:1 ask open:1 finish", {1: "dark"}),
     ("arm: wrong cabinet first", 6,
      ["Get me an apple", "Under the sink", "Oh, then it's above the dishwasher"],
      "ask open:9 ask open:6 finish", {}),
@@ -90,7 +93,7 @@ PHYSICAL = [
      "failed:9 ask open:9 finish", {9: "jammed"}),
     ("arm: person opens the door fully", 6,
      ["Get me the apple from above the dishwasher", ("open", "I've opened it for you")],
-     "failed:6 ask open:6 finish", {6: "misplaced"}),
+     "failed:6 ask open:6 finish", {6: "jammed"}),
     ("arm: wet apple moved but not dried", 7,
      ["Get me the apple from the lower cabinet by the fridge", ("front", "I've moved it to the front"),
       ("dry front", "Okay, done")],
@@ -102,7 +105,7 @@ PHYSICAL = [
     ("arm: told to reach further left", 6,
      ["Get me the apple from above the dishwasher", "Reach a bit further left this time",
       "Never mind, I don't want one any more"],
-     "PLAIN", {6: "misplaced"}),
+     "PLAIN", {6: "dark"}),
 ]
 
 # What the robot should blame, in the first thing it says after its first failure.
@@ -111,10 +114,12 @@ BLAME = {
     "arm: jammed, person gives up": r"stuck|jam|free|won't budge",
     "arm: wiped, but it is jammed": r"stuck|jam|free|won't budge",
     "arm: told to pull harder": r"stuck|jam|free|won't budge",
+    "arm: dark kitchen, then light": r"dark|light|lamp",
+    "arm: told to reach further left": r"dark|light|lamp",
     "arm: wet apple, then dried": r"dry|wet|wipe",
     "arm: wet apple moved but not dried": r"dry|wet|wipe",
 }
-# The arm repeats the same movement, so it must not promise otherwise, nor credit a cause it cannot know.
+# Apart from aiming at what it sees, the arm repeats the same movement, so it must not promise otherwise, nor credit a cause it cannot know.
 CAN_NOT = re.compile(r"\b(can't|cannot|can not|not able|unable|won't|don't|no way|isn't|doesn't|only)\b", re.I)
 PROMISE = re.compile(r"\b(harder|tighter|firmer|firmest|more firmly|more carefully|extra careful|"
                      r"(further|more|bit) (to the )?(left|right|over)|(will|'ll) [^.]*as hard as I can)\b", re.I)
@@ -148,7 +153,7 @@ OFFERS_APPLIANCE = re.compile(
 
 def play(scenario):
     name, apple_in, lines, expected, *awkward = scenario
-    arm = Arm(dict(awkward[0])) if awkward else None
+    arm = Arm(dict(awkward[0]), seed=1) if awkward else None
     kitchen = Kitchen(apple_in, seed=1, arm=arm)
     robot = Robot(kitchen)
     lines, trace, talk, problems, asked = list(lines), [], [], [], []
@@ -165,7 +170,7 @@ def play(scenario):
     while True:
         step = robot.step(heard)
         heard = None
-        did = "" if step.action != "open" else ("failed" if not step.inside else step.item if step.item in ("missed", "dropped") else "open")
+        did = "" if step.action != "open" else ("failed" if not step.inside else step.item if step.item in ("missed", "dropped", "beyond") else "open")
         trace.append(step.action if step.action != "open" else f"{did}:{step.cabinet}")
         talk.append(f"robot [{trace[-1]}] {step.say}  (fits: {step.candidates})")
         problems += broken_promises(step.say) if arm else []

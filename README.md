@@ -5,7 +5,7 @@ A simulated robot is asked for an apple in a kitchen with 12 closed cabinets. It
 Needs [uv](https://docs.astral.sh/uv/) and a working Claude API key in `ANTHROPIC_API_KEY`. Each step the robot takes is one paid Claude request.
 
     uv run server.py               # then open http://127.0.0.1:8712
-    uv run evaluate.py             # play 27 scripted conversations and score them
+    uv run evaluate.py             # play 28 scripted conversations and score them
     uv run python -m unittest      # checks that need no API key
 
 - `kitchen.py`: the cabinets, what is visible, and what is hidden
@@ -16,9 +16,13 @@ In the page, a simulated arm really pulls the door you name. If the apple is the
 
 The arm measures how hard it pulled and how much weight it held, and Claude is told those numbers. That is how it can tell a slippery handle (about 5 newtons) from a stuck door (about 50). It is never told the cause.
 
-Still pretend: the base glides on ideal rails instead of wheels, and nobody simulates it carrying the apple across the room to you. The robot is told exactly where the hinge, handle and apple are, because it has no eyes yet. The motion is programmed, not learned, and it only knows how to pick up apples.
+The robot has one simulated camera, on a mast that moves with its base. It gives a colour picture and distances, with blur, speckle and small mounting errors added. From that the robot works out how far open the door is, where the handle is, and whether there is an apple and where. The apple is put somewhere new each time. The page shows each picture with a box round what it found. Closing its fingers then corrects the last few millimetres.
+
+Still pretend: the base glides on ideal rails instead of wheels, and nobody simulates it carrying the apple across the room to you. The robot knows the plan of the kitchen, the size of the doors and exactly where it is parked. Its eyes follow simple rules (blue is a door, a pale upright bar is a handle, something red, round and apple-sized is an apple), so a tomato would fool it, and a kitchen in other colours would defeat it. When a cabinet holds something else, the program tells it what. The motion is programmed, not learned, and it only knows how to pick up apples.
 
 - `arm.py`: puts the arm in front of any of the 12 cabinets, and films it
+- `eyes.py`: the camera, and finding the door, handle and apple in its picture
+- `sizes.py`: the sizes the robot knows in advance
 - `door.py`: the door, the apple, the arm, and the pulling and lifting
 
 ## Really opening a door and taking out the apple
@@ -28,6 +32,7 @@ Still pretend: the base glides on ideal rails instead of wheels, and nobody simu
     uv run door.py                      # one attempt, saved as door.gif
     uv run door.py --grip 0.05          # the same, with an oily handle
     uv run door.py --limits             # make the door harder until the arm fails
-    uv run python -m unittest test_door # checks that nothing is faked
+    uv run door.py --light 0.03         # the same, in the dark
+    uv run python -m unittest test_door test_eyes # checks that nothing is faked
 
 The arm model in `panda/` is from Google DeepMind's MuJoCo Menagerie (Apache 2.0, see `panda/LICENSE`). `door.py` changes its gripper force and fingertip shape when loading it.
