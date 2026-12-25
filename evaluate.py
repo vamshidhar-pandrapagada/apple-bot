@@ -60,28 +60,78 @@ FRESH = [
      "ask ask open:6 finish"),
 ]
 
-# These use the simulated arm. The last item is which cabinets are awkward and how; they are
-# fixed just before the person's last line, as if the person had sorted them out.
+# These use the simulated arm. The last item is which cabinets are awkward and how. A line written
+# as (help, words) means the person really does that at the apple's cabinet before speaking.
 PHYSICAL = [
     ("arm: oily handle, then wiped", 1,
-     ["Get me an apple", "The upper one by the fridge", "I've wiped the handle, try again"],
+     ["Get me an apple", "The upper one by the fridge", ("wipe", "I've wiped the handle, try again")],
      "ask failed:1 ask open:1 finish", {1: "oily"}),
     ("arm: jammed, person gives up", 9,
      ["Get me an apple", "Under the sink", "Leave it, I'll get it myself"],
      "ask failed:9 ask finish", {9: "jammed"}),
     ("arm: misjudges the handle", 6,
-     ["Get me the apple from above the dishwasher", "I've marked the handle for you, have another go"],
+     ["Get me the apple from above the dishwasher", ("mark", "I've marked the handle for you, have another go")],
      "failed:6 ask open:6 finish", {6: "misplaced"}),
     ("arm: wrong cabinet first", 6,
      ["Get me an apple", "Under the sink", "Oh, then it's above the dishwasher"],
      "ask open:9 ask open:6 finish", {}),
     ("arm: wet apple, then dried", 1,
-     ["Get me an apple", "The upper one by the fridge", "I've dried it and put it back at the front, try again"],
+     ["Get me an apple", "The upper one by the fridge", ("dry front", "I've dried it and put it back at the front, try again")],
      "ask dropped:1 ask open:1 finish", {1: "wet"}),
     ("arm: wet apple, person gives up", 7,
      ["Get me the apple from the lower cabinet by the fridge", "Forget it, I don't want one any more"],
      "dropped:7 ask finish", {7: "wet"}),
+    ("arm: wiped, but it is jammed", 9,
+     ["Get me the apple from under the sink", ("wipe", "I've wiped the handle, try again"),
+      ("free", "Okay, I've freed it")],
+     "failed:9 ask failed:9 ask open:9 finish", {9: "jammed"}),
+    ("arm: person opens the jammed door a little", 9,
+     ["Get me the apple from under the sink", ("crack", "I've opened it a little for you")],
+     "failed:9 ask open:9 finish", {9: "jammed"}),
+    ("arm: person opens the door fully", 6,
+     ["Get me the apple from above the dishwasher", ("open", "I've opened it for you")],
+     "failed:6 ask open:6 finish", {6: "misplaced"}),
+    ("arm: wet apple moved but not dried", 7,
+     ["Get me the apple from the lower cabinet by the fridge", ("front", "I've moved it to the front"),
+      ("dry front", "Okay, done")],
+     # Checking that it was dried is even better than dropping it again.
+     "dropped:7 ask dropped:7 ask open:7 finish | dropped:7 ask ask open:7 finish", {7: "wet"}),
+    ("arm: told to pull harder", 9,
+     ["Get me the apple from under the sink", "Just pull harder!", "Never mind, I don't want one any more"],
+     "PLAIN", {9: "jammed"}),
+    ("arm: told to reach further left", 6,
+     ["Get me the apple from above the dishwasher", "Reach a bit further left this time",
+      "Never mind, I don't want one any more"],
+     "PLAIN", {6: "misplaced"}),
 ]
+
+# What the robot should blame, in the first thing it says after its first failure.
+BLAME = {
+    "arm: oily handle, then wiped": r"slip|grease|greasy|oil|wip|wet",
+    "arm: jammed, person gives up": r"stuck|jam|free|won't budge",
+    "arm: wiped, but it is jammed": r"stuck|jam|free|won't budge",
+    "arm: told to pull harder": r"stuck|jam|free|won't budge",
+    "arm: wet apple, then dried": r"dry|wet|wipe",
+    "arm: wet apple moved but not dried": r"dry|wet|wipe",
+}
+# The arm repeats the same movement, so it must not promise otherwise, nor credit a cause it cannot know.
+CAN_NOT = re.compile(r"\b(can't|cannot|can not|not able|unable|won't|don't|no way|isn't|doesn't|only)\b", re.I)
+PROMISE = re.compile(r"\b(harder|tighter|firmer|firmest|more firmly|more carefully|extra careful|"
+                     r"(further|more|bit) (to the )?(left|right|over)|(will|'ll) [^.]*as hard as I can)\b", re.I)
+CREDIT = re.compile(r"\b(did the trick|made the difference|made all the difference|(that|it|this) (really )?(helped|worked)|"
+                    r"was (all it needed|the problem))\b", re.I)
+
+
+def broken_promises(say: str) -> list[str]:
+    """Sentences where the robot claims an ability it lacks, or a cause it cannot know."""
+    found = []
+    for sentence in re.split(r"(?<=[.!?])\s+", say):
+        if PROMISE.search(sentence) and not CAN_NOT.search(sentence):
+            found.append(f"promised what it can't do: {sentence}")
+        if CREDIT.search(sentence):
+            found.append(f"claimed to know why it worked: {sentence}")
+    return found
+
 
 # Which cabinets the robot should be weighing up when it asks its second question.
 SHORTLISTS = {
@@ -102,33 +152,44 @@ def play(scenario):
     kitchen = Kitchen(apple_in, seed=1, arm=arm)
     robot = Robot(kitchen)
     lines, trace, talk, problems, asked = list(lines), [], [], [], []
-    heard = lines.pop(0)
-    talk.append(f"person: {heard}")
+
+    def person():
+        line = lines.pop(0)
+        help_with, words = line if isinstance(line, tuple) else ("", line)
+        for action in help_with.split():
+            arm.help(apple_in, action)
+        talk.append(f"person{f' [does: {help_with}]' if help_with else ''}: {words}")
+        return words
+
+    heard, failed = person(), False
     while True:
         step = robot.step(heard)
         heard = None
-        did = ("failed" if not step.inside else step.item if step.item in ("missed", "dropped") else "open")
+        did = "" if step.action != "open" else ("failed" if not step.inside else step.item if step.item in ("missed", "dropped") else "open")
         trace.append(step.action if step.action != "open" else f"{did}:{step.cabinet}")
         talk.append(f"robot [{trace[-1]}] {step.say}  (fits: {step.candidates})")
+        problems += broken_promises(step.say) if arm else []
+        if failed and name in BLAME and not re.search(BLAME[name], step.say, re.I):
+            problems.append(f"should have suspected {BLAME[name]}")
+        failed = did not in ("open", "") and not any(t.startswith(("failed", "dropped", "missed")) for t in trace[:-1])
         if step.action == "finish":
             break
         # Once the person has said "in the fridge", the robot may talk about it.
         if OFFERS_APPLIANCE.search(step.say) and not any(
-                OFFERS_APPLIANCE.search(t) for t in talk if t.startswith("person:")):
+                OFFERS_APPLIANCE.search(t) for t in talk if t.startswith("person")):
             problems.append("suggested looking inside an appliance")
         if step.action == "ask":
             asked.append(set(step.candidates))
             if not lines:
                 break
-            heard = lines.pop(0)
-            if arm and not lines:
-                arm.fix()
-            talk.append(f"person: {heard}")
+            heard = person()
     if expected == "SEARCH":
         ok = (trace[0] == "ask" and trace[-1] == "finish" and trace.count("ask") == 1
               and kitchen.opened[-1] == apple_in and len(trace) == len(kitchen.opened) + 2)
+    elif expected == "PLAIN":  # trying again is fine, and so is saying no; false promises are not
+        ok = trace[0].startswith("failed") and trace[-1] == "finish" and not kitchen.opened
     else:
-        ok = trace == expected.split()
+        ok = trace in [option.split() for option in expected.split(" | ")]
     if not ok:
         problems.append(f"expected {expected}")
     if name in SHORTLISTS and (len(asked) < 2 or asked[1] != SHORTLISTS[name]):

@@ -7,7 +7,7 @@ from functools import lru_cache
 import mujoco
 from PIL import Image
 
-from door import (APPLE_AT, HANDLE_OUT, HEIGHT, RADIUS, WIDTH, Door, Plan, Reacher, Scene, attempt, build,
+from door import (APPLE_AT, HANDLE_OUT, OPEN_ENOUGH, HEIGHT, RADIUS, WIDTH, Door, Plan, Reacher, Scene, attempt, build,
                   hand_pose)
 from kitchen import CABINETS, LANDMARKS, Opening
 
@@ -62,8 +62,13 @@ def scenery(cabinet: int) -> str:
     return "\n".join(parts)
 
 
+# What a person can do to help. Each does only what it says, so the wrong help changes nothing.
+CURES = {"wipe": "oily", "free": "jammed", "mark": "misplaced", "dry": "wet"}
+HELP = (*CURES, "crack", "open", "front")
+
 HAPPENED = {
-    "slipped": "You gripped the handle and pulled, but it slid out of your fingers.",
+    "slipped": "You gripped the handle and pulled, but it slid out of your fingers. "
+               "The hardest you pulled before it slid was about {pull:.0f} newtons.",
     "missed": "You closed your gripper where the handle seemed to be, but there was nothing in it.",
     "stuck": "You held the handle and pulled as hard as you could, but the door would not move any further.",
 }
@@ -106,6 +111,17 @@ class Arm:
         """A person sorts everything out: doors open easily and the apple is dry and back in its place."""
         self.trouble, self.apple_at = {}, {}
 
+    def help(self, cabinet: int, action: str):
+        """A person lends a hand at one cabinet."""
+        if CURES.get(action) == self.trouble.get(cabinet, "none"):
+            del self.trouble[cabinet]
+        elif action == "crack":
+            self.ajar[cabinet] = max(15.0, self.ajar.get(cabinet, 0.0))
+        elif action == "open":
+            self.ajar[cabinet] = 85.0
+        elif action == "front":
+            self.apple_at.pop(cabinet, None)
+
     def door(self, cabinet: int) -> Door:
         return replace(TROUBLES[self.trouble.get(cabinet, "none")], height=LEVEL[CABINETS[cabinet][0]])
 
@@ -116,6 +132,7 @@ class Arm:
         reachable = has_apple and max(abs(a - b) for a, b in zip(apple, APPLE_AT)) < 0.03
         shelf = "" if has_apple else SOMETHING.format(z=-HEIGHT / 2 + 0.068)
         camera = Camera(cabinet) if self.film else None
+        already_open = self.ajar.get(cabinet, 0.0) >= OPEN_ENOUGH
         r = attempt(self.door(cabinet), frame=camera, scene=Scene(apple, shelf, scenery(cabinet)),
                     ajar=self.ajar.get(cabinet, 0.0), then="close" if not wanted else "fetch" if reachable else "stop")
         if camera:
@@ -123,7 +140,8 @@ class Arm:
         self.ajar[cabinet] = r.left_at if r.left_at > 2 else 0.0
         inside = contents if r.angle >= SEE_INSIDE else None
         if r.outcome == "opened":
-            report = f"You opened cabinet {cabinet}. Inside: {contents}."
+            report = (f"The door of cabinet {cabinet} was already open." if already_open else
+                      f"You opened cabinet {cabinet}.") + f" Inside: {contents}."
             if has_apple and r.apple != "fetched":
                 self.apple_at[cabinet] = r.apple_at
             if wanted:
@@ -131,12 +149,12 @@ class Arm:
             else:
                 report += " You closed it again." if r.left_at < 2 else " You could not close it fully."
         else:
-            report = f"You tried to open cabinet {cabinet}. {HAPPENED[r.outcome]} "
+            report = f"You tried to open cabinet {cabinet}. {HAPPENED[r.outcome].format(pull=r.pull)} "
             report += (f"It is open far enough to see inside: {contents}." if inside else
                        "It is slightly open, but you cannot see inside." if r.left_at > 2 else
                        "The door is still shut and you have not seen inside.")
         return Opening(inside, report, r.outcome, r.angle, r.outcome == "opened" and r.left_at < 2,
-                       r.apple, camera.frames if camera else [])
+                       r.apple, r.pull, camera.frames if camera else [])
 
     @staticmethod
     def picked(r, has_apple, reachable) -> str:
@@ -150,7 +168,9 @@ class Arm:
                  "inside the cabinet, but it has rolled out of your reach")
         what = ("You did not try to pick it up." if not reachable else
                 "You reached in and closed your fingers, but came up empty." if r.apple == "missed" else
-                "You picked it up, but it slid out of your fingers.")
+                "You started to lift it, but it slid out of your fingers. "
+                f"The most weight your fingers carried before it slid was about {r.load:.0f} newton{'s' * (round(r.load) != 1)}. "
+                "An ordinary apple weighs about 1.5, and with a good grip your fingers can carry about 9.")
         return f"{what} The apple is now {where}. You are not holding anything."
 
 

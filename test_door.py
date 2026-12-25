@@ -64,6 +64,19 @@ class DoorTest(unittest.TestCase):
             self.assertEqual(attempt(Door(grip=grip, catch=1.3 * most)).outcome, "slipped")
         self.assertEqual(attempt(Door(grip=0.05)).outcome, "slipped")
 
+    def test_arm_feels_the_difference_between_a_slippery_handle_and_a_stuck_door(self):
+        oily, stuck = attempt(Door(grip=0.05)), attempt(Door(catch=80))
+        self.assertEqual((oily.outcome, stuck.outcome), ("slipped", "slipped"))
+        # Fingers can pull with at most 2 x friction x squeeze, so theory gives 4 and 48.
+        self.assertAlmostEqual(oily.pull, 4, delta=2)
+        self.assertAlmostEqual(stuck.pull, 48, delta=5)
+        self.assertAlmostEqual(attempt().pull, Door().catch, delta=2)  # an ordinary door: just its catch
+
+    def test_arm_feels_the_weight_of_the_apple(self):
+        for mass in (0.15, 0.6):
+            self.assertAlmostEqual(attempt(Door(apple_mass=mass), then="fetch").load, mass * 9.81, delta=0.5)
+        self.assertLess(attempt(Door(apple_grip=0.05), then="fetch").load, 1.3)
+
     def test_result_does_not_depend_on_the_simulation_step(self):
         with mock.patch("door.build", finer_time):
             fine = attempt()

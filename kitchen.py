@@ -43,6 +43,7 @@ class Opening:
     angle: float = 90.0                             # degrees the door swung
     closed_again: bool = False
     item: str = "left"                              # the wanted item: left, fetched, missed or dropped
+    pull: float = 0.0                               # newtons, the hardest the arm pulled on the handle
     film: list[str] = field(default_factory=list)   # JPEG frames, base64
 
 

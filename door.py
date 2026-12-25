@@ -61,6 +61,8 @@ class Result:
     say: str
     peak_grip: float             # newtons, largest squeeze measured on the handle
     touched_by: set
+    pull: float = 0.0            # newtons, hardest steady pull on the handle
+    load: float = 0.0            # newtons, most apple weight the fingers carried
     apple: str = "left"          # left, fetched, missed or dropped
     apple_at: tuple | None = None  # where the apple really ended up, from the hinge at door height
     bumps: set = field(default_factory=set)  # parts of the arm, other than fingers, that hit something
@@ -209,6 +211,10 @@ SAY = {
 }
 
 
+def scene_has(m, body: str) -> bool:
+    return mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body) >= 0
+
+
 class Body:
     """The simulated robot: moves hand and base along a path while the world pushes back."""
 
@@ -219,11 +225,15 @@ class Body:
         self.weigh = [m.jnt_dofadr[j] for j in Reacher.cols(m)] + [m.joint(f"base_{a}").dofadr[0] for a in "xyz"]
         self.fingers = [m.joint(f"finger_joint{i}").qposadr[0] for i in (1, 2)]
         self.rails = [m.actuator(f"base_{a}").id for a in "xyz"]
+        self.hinge = m.joint("hinge").id
         self.hinge_q, self.hinge_v = m.joint("hinge").qposadr[0], m.joint("hinge").dofadr[0]
         self.handle, self.door_body = m.geom("handle").id, m.body("door").id
         self.fingertips = {m.body("left_finger").id, m.body("right_finger").id}
         links = {m.body(f"link{i}").id for i in range(1, 8)} | {m.body("hand").id}
         self.links = links
+        self.apple = m.body("apple").id if scene_has(m, "apple") else -1
+        self.now = np.zeros(2)                   # pull and load, averaged over about 50 ms like a real force sensor
+        self.felt = np.zeros(2)                  # the most of each so far
         self.best, self.peak, self.touched, self.bumps = 0.0, 0.0, set(), set()
         self.wanted = None                       # where the hand should be right now
         self.here = None                         # (position, rotation, base) last asked for
@@ -275,13 +285,22 @@ class Body:
         d.qfrc_applied[self.hinge_v] = -self.door.catch * RADIUS * max(0.0, 1 - opened / 2)
         mujoco.mj_step(m, d)
         self.best = max(self.best, opened)
-        force = np.zeros(6)
+        force, feel = np.zeros(6), np.zeros(2)
         for i in range(d.ncon):
             g1, g2 = d.contact[i].geom1, d.contact[i].geom2
             b1, b2 = m.geom_bodyid[g1], m.geom_bodyid[g2]
             mujoco.mj_contactForce(m, d, i, force)
             if force[0] < 0.01:
                 continue
+            if (b1 in self.fingertips) != (b2 in self.fingertips):
+                # The force the finger puts on whatever it touches, in room coordinates.
+                push = d.contact[i].frame.reshape(3, 3).T @ force[:3] * (1 if b1 in self.fingertips else -1)
+                other = g2 if b1 in self.fingertips else g1
+                if other == self.handle:
+                    arm = d.contact[i].pos - d.xanchor[self.hinge]
+                    feel[0] += d.xaxis[self.hinge] @ np.cross(arm, push) / RADIUS
+                elif m.geom_bodyid[other] == self.apple:
+                    feel[1] += push[2]
             if self.door_body in (b1, b2):
                 self.touched.add(m.body(b2 if b1 == self.door_body else b1).name)
                 if self.handle in (g1, g2):
@@ -290,6 +309,8 @@ class Body:
                 link, other = (b1, b2) if b1 in self.links else (b2, b1)
                 if other not in self.fingertips:
                     self.bumps.add(f"{m.body(link).name} on {m.body(other).name}")
+        self.now += (feel - self.now) * m.opt.timestep / 0.05
+        self.felt = np.maximum(self.felt, self.now)
         if self.frame:
             self.frame(m, d)
 
@@ -349,6 +370,7 @@ def attempt(door: Door = Door(), plan: Plan = Plan(), frame=None, scene: Scene =
 
     rest = tuple(float(v) for v in d.body("apple").xpos - up) if scene.apple else None
     return Result(angle, math.degrees(d.qpos[body.hinge_q]), outcome, SAY[outcome], body.peak, body.touched,
+                  float(body.felt[0]), float(body.felt[1]),
                   apple, rest, body.bumps)
 
 
@@ -427,7 +449,7 @@ def find_limits():
         print(f"\n{label}")
         for v in values:
             r = next(results)
-            print(f"  {v:>6}  {r.outcome:<8} {r.angle:5.1f} degrees   apple {r.apple}")
+            print(f"  {v:>6}  {r.outcome:<8} {r.angle:5.1f} degrees   apple {r.apple:<8} pull {r.pull:4.1f} N, load {r.load:4.1f} N")
 
 
 def film(door: Door, path: Path, fps=12) -> Result:

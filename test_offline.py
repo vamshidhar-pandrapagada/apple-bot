@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 
 from arm import Arm
 from brain import SYSTEM, BrainError, Robot
-from evaluate import OFFERS_APPLIANCE
+from evaluate import OFFERS_APPLIANCE, broken_promises
 from kitchen import CABINETS, Kitchen
 
 
@@ -58,6 +58,45 @@ class RobotTest(unittest.TestCase):
         for said in ("What is it close to, like the fridge, sink or stove?",
                      "Is it near the fridge, the sink or the stove?"):
             self.assertNotRegex(said, OFFERS_APPLIANCE)
+
+    def test_scoring_spots_false_promises(self):
+        # Real robot sentences from before it was told its limits.
+        for said in ("Okay, I'll grip the handle tighter and give the door under the sink a harder pull.",
+                     "Alright, one more go at the door under the sink, with the firmest grip I can manage.",
+                     "Thanks, I'll reach a bit further left this time.",
+                     "Okay, this time I'll pull as hard as I can.",
+                     "Got it, reaching further left did the trick. Here's your apple."):
+            self.assertTrue(broken_promises(said), said)
+        for said in ("Sorry, I can't pull any harder than that.", "Here's your apple. Thanks for wiping the handle!",
+                     "Got it, I'll open the upper cabinet just to the right of the stove.",
+                     "The door under the sink seems to be stuck, and I pulled as hard as I can."):
+            self.assertEqual(broken_promises(said), [], said)
+
+    def test_only_the_right_help_works(self):
+        for trouble, wrong, right in (("oily", "free", "wipe"), ("jammed", "wipe", "free"), ("jammed", "wipe", "crack"),
+                                      ("misplaced", "crack", "mark"), ("misplaced", "wipe", "open")):
+            kitchen = Kitchen(7, arm=Arm({7: trouble}))
+            kitchen.arm.help(7, wrong)
+            self.assertNotEqual(kitchen.open(7).item, "fetched", (trouble, wrong))
+            kitchen.arm.help(7, right)
+            self.assertEqual(kitchen.open(7).item, "fetched", (trouble, right))
+
+    def test_wet_apple_needs_drying_and_moving(self):
+        kitchen = Kitchen(7, arm=Arm({7: "wet"}))
+        self.assertEqual(kitchen.open(7).item, "dropped")
+        kitchen.arm.help(7, "front")
+        self.assertEqual(kitchen.open(7).item, "dropped")   # still wet
+        kitchen.arm.help(7, "dry")
+        self.assertNotEqual(kitchen.open(7).item, "fetched")  # dry, but out of reach
+        kitchen.arm.help(7, "front")
+        self.assertEqual(kitchen.open(7).item, "fetched")
+
+    def test_robot_feels_the_difference_but_is_not_told_the_cause(self):
+        said = {t: Kitchen(7, arm=Arm({7: t})).open(7).report for t in ("oily", "jammed")}
+        self.assertNotEqual(said["oily"], said["jammed"])
+        for report in said.values():
+            self.assertIn("newtons", report)
+            self.assertNotRegex(report, "oil|slippery|jam|stuck")
 
     def test_robot_is_told_the_truth_when_a_door_beats_it(self):
         claude = ScriptedClaude(act("open", 7), act("ask"), act("open", 7), act("finish"))

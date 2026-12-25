@@ -78,6 +78,17 @@
         <option value="misplaced">handle 4 cm from where the robot thinks</option>
         <option value="wet">wet, slippery apple</option>
       </select>
+      <label for="help">Lend a hand</label>
+      <select id="help">
+        <option value="">choose…</option>
+        <option value="wipe">wipe the handle</option>
+        <option value="free">free the stuck door</option>
+        <option value="mark">mark where the handle is</option>
+        <option value="crack">open the door a little</option>
+        <option value="open">open the door fully</option>
+        <option value="dry">dry the apple</option>
+        <option value="front">move the apple to the front</option>
+      </select>
     </div>
     <div class="views">
       <figure><svg id="kitchen" viewBox="0 0 940 560" role="group" aria-label="Kitchen wall with 12 cabinets"></svg>
@@ -85,7 +96,7 @@
       <figure><img id="film" alt="Simulated robot arm in front of the kitchen cabinets">
         <figcaption id="caption"></figcaption></figure>
     </div>
-    <p class="note" id="note">Before you start, click any cabinet to hide the apple there. If the robot asks for help, choose "nothing wrong" to fix everything and put the apple back, then tell the robot.</p>
+    <p class="note" id="note">Before you start, click any cabinet to hide the apple there. If the robot asks for help, pick something under "Lend a hand", then tell it. Each choice does only what it says, so the wrong help won't work.</p>
   </section>
   <section class="chat" aria-label="Conversation">
     <div id="log" role="log"></div>
@@ -172,7 +183,7 @@ async function post(path, body = {}) {
   if (!r.ok) throw new Error(data.error);
   return data;
 }
-function setBusy(on) { busy = on; $("send").disabled = on; if (!on) $("say").focus({ preventScroll:true }); }
+function setBusy(on) { busy = on; $("send").disabled = $("help").disabled = $("trouble").disabled = on; if (!on) $("say").focus({ preventScroll:true }); }
 
 async function reset(appleIn) {
   round++;
@@ -188,7 +199,7 @@ async function play(step) {
   const mine = round;
   $("caption").textContent = `Shown at ${SPEED}x speed`;
   for (const f of step.film) { if (mine !== round) return; $("film").src = jpeg(f); await new Promise(r => setTimeout(r, 1000 / kitchen.fps / SPEED)); }
-  $("caption").textContent = `The door swung ${Math.max(0, Math.round(step.angle))} degrees` + (step.closed_again ? ", then the arm shut it again." : { fetched:". The arm is holding the apple.", dropped:". The apple slipped out of the gripper.", missed:". The gripper came up empty." }[step.item] || ".");
+  $("caption").textContent = `The door swung ${Math.max(0, Math.round(step.angle))} degrees` + (step.pull >= 1 ? ` with a pull of up to ${Math.round(step.pull)} newtons` : "") + (step.closed_again ? ", then the arm shut it again." : { fetched:". The arm is holding the apple.", dropped:". The apple slipped out of the gripper.", missed:". The gripper came up empty." }[step.item] || ".");
 }
 
 async function openDoor(step) {
@@ -233,6 +244,14 @@ $("form").onsubmit = e => { e.preventDefault(); const t = $("say").value.trim();
   if (!t || busy) return; $("say").value = ""; add("person", t); talk(t); };
 $("again").onclick = () => reset();
 $("trouble").onchange = async e => { try { await post("/trouble", { trouble:e.target.value }); } catch (err) { add("error", err.message); } };
+const HELPED = { wipe:"I've wiped the handle", free:"I've freed the door, it was stuck", mark:"I've marked where the handle is", crack:"I've opened the door a little",
+  open:"I've opened the door for you", dry:"I've dried the apple", front:"I've moved the apple to the front" };
+$("help").onchange = async e => {
+  const action = e.target.value; e.target.value = "";
+  try { await post("/help", { action }); } catch (err) { return add("error", err.message); }
+  add("event", `You helped: ${HELPED[action].slice(5)}.`);
+  if (started) { const t = $("say").value.trim(); $("say").value = t ? `${t}, and ${HELPED[action]}` : HELPED[action]; $("say").focus(); }
+};
 reset();
 </script>
 </body>

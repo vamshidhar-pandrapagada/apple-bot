@@ -7,7 +7,7 @@ from pathlib import Path
 
 import anthropic
 
-from arm import FPS, TROUBLES, Arm, still
+from arm import FPS, HELP, TROUBLES, Arm, still
 from brain import BrainError, Robot
 from kitchen import CABINETS, LANDMARKS, Kitchen
 
@@ -34,6 +34,11 @@ class Game:
         """Make the errand awkward, or put everything right. The robot is not told."""
         self.kitchen.arm.fix()
         self.kitchen.arm.trouble = {self.kitchen.apple_in: trouble}
+        return {}
+
+    def help(self, action):
+        """The person lends a hand at the apple's cabinet. The robot is not told; they have to say so."""
+        self.kitchen.arm.help(self.kitchen.apple_in, action)
         return {}
 
     def step(self, heard=None):
@@ -88,6 +93,10 @@ def make_handler(game: Game):
                         if body.get("trouble") not in TROUBLES:
                             return self.reply(400, {"error": "No such trouble"})
                         return self.reply(200, game.set_trouble(body["trouble"]))
+                    if self.path == "/help":
+                        if body.get("action") not in HELP:
+                            return self.reply(400, {"error": "No such help"})
+                        return self.reply(200, game.help(body["action"]))
                     if self.path == "/step":
                         return self.reply(200, game.step(body.get("heard")))
                 self.reply(404, {"error": "Not found"})
