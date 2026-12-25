@@ -39,3 +39,7 @@ Still pretend: the base glides on ideal rails instead of wheels, it can also ris
     uv run python -m unittest test_door test_eyes # checks that nothing is faked
 
 The arm model in `panda/` is from Google DeepMind's MuJoCo Menagerie (Apache 2.0, see `panda/LICENSE`). `door.py` changes its gripper force and fingertip shape when loading it.
+
+## The video
+
+`video/apple-bot.mp4` replays recorded test runs, sped up and trimmed, on a redrawn version of the page. `video/post.md` is the text that goes with it. `video/make.sh` films the runs again and rebuilds the video; it is free, because it uses Claude's saved answers. The recorded words are in `video/draw.py`.
