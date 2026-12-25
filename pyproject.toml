@@ -1,0 +1,9 @@
+[project]
+name = "apple-bot"
+version = "0.1.0"
+description = "A simulated kitchen robot that asks which of 12 cabinets to open"
+requires-python = ">=3.11"
+dependencies = ["anthropic>=1.0", "mujoco>=4.2.0", "pillow>=13.0.0"]
+
+[tool.uv]
+package = false

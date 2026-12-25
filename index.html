@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which cabinet?</title>
+<style>
+  :root { --wall:#d9e4ea; --door:#2f5d73; --door-edge:#234859; --ink:#16303c; --muted:#51707e;
+          --glow:#ffb627; --apple:#d1342f; --panel:#fff; --line:#c3d3db; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; color:var(--ink); background:var(--wall); }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 360px; min-height:100vh; }
+  .scene { padding:24px; display:flex; flex-direction:column; gap:16px; }
+  h1 { font-size:22px; margin:0; }
+  .top { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 24px; }
+  #count { font-weight:600; font-variant-numeric:tabular-nums; }
+  svg { width:100%; height:auto; display:block; }
+  .views { display:grid; gap:16px; }
+  figure { margin:0; } figcaption { font-size:14px; color:var(--muted); margin-top:6px; }
+  #film { width:100%; display:block; border-radius:8px; aspect-ratio:640/420; background:#dbe7ec; }
+  .setup { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  select { font:inherit; padding:8px 10px; border:1px solid #8ba4b0; border-radius:8px; background:#fff; color:inherit; }
+  .note { margin:0; color:var(--muted); font-size:14px; max-width:70ch; }
+  .cab { cursor:pointer; }
+  .cab .box { fill:#12262f; }
+  .cab .door { transform-box:fill-box; transform-origin:left center; transition:transform .6s ease; }
+  .cab .face { fill:var(--door); stroke:var(--door-edge); stroke-width:2; transition:fill .3s, stroke .3s; }
+  .cab .panel { fill:none; stroke:#ffffff2e; stroke-width:2; }
+  .cab .knob { fill:#e8eef1; }
+  .cab.fits .face { stroke:var(--glow); stroke-width:6; }
+  .cab.out .face { fill:#7d98a5; stroke:#6b8794; }
+  .cab.open .door { transform:scaleX(.13); }
+  .cab .inside { fill:#fff; font-size:13px; text-anchor:middle; opacity:0; transition:opacity .3s .4s; }
+  .cab.open .inside { opacity:1; }
+  .cab:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+  .fix { fill:#f4f7f8; stroke:#a9bdc7; stroke-width:2; }
+  .fixname { font-size:13px; fill:#48626e; text-anchor:middle; }
+  #robot { transition:transform .9s ease-in-out; }
+  #arm { stroke:#e2e8eb; stroke-width:12; stroke-linecap:round; transition:opacity .2s; }
+  #apple { transition:transform .5s ease; pointer-events:none; }
+  .chat { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; height:100vh; position:sticky; top:0; }
+  #log { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:88%; padding:10px 14px; border-radius:14px; overflow-wrap:anywhere; }
+  .msg.robot { background:#e6eef2; align-self:flex-start; }
+  .msg.person { background:var(--door); color:#fff; align-self:flex-end; }
+  .msg.event { align-self:flex-start; padding:0 2px; color:var(--muted); font-size:14px; }
+  .msg.error { background:#fbe5e3; color:#7d1a16; align-self:stretch; max-width:none; }
+  .why { display:block; margin-top:6px; font-size:13px; color:var(--muted); }
+  form { display:flex; gap:8px; padding:16px; border-top:1px solid var(--line); }
+  input { flex:1; min-width:0; font:inherit; padding:10px 12px; border:1px solid #8ba4b0; border-radius:8px; color:inherit; background:#fff; }
+  button { font:inherit; font-weight:600; padding:10px 14px; border-radius:8px; border:1px solid var(--door); background:var(--door); color:#fff; cursor:pointer; }
+  button.quiet { background:transparent; color:var(--door); }
+  button:disabled { opacity:.5; cursor:default; }
+  :is(button,input,select):focus-visible { outline:3px solid var(--glow); outline-offset:1px; }
+  @media (min-width:861px) { .views { max-width:760px; } }
+  @media (max-width:860px) {
+    .views { grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); align-items:start; }
+    main { grid-template-columns:1fr; } .scene { padding:16px; }
+    .chat { height:max(300px, calc(100vh - 480px)); position:static; border-left:0; border-top:1px solid var(--line); }
+  }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <section class="scene">
+    <div class="top">
+      <h1>Which cabinet?</h1>
+      <span id="count" aria-live="polite"></span>
+      <button class="quiet" id="again" type="button">Start over</button>
+    </div>
+    <div class="setup">
+      <label for="trouble">Make it awkward</label>
+      <select id="trouble">
+        <option value="none">nothing wrong</option>
+        <option value="oily">oily door handle</option>
+        <option value="jammed">door jammed shut</option>
+        <option value="misplaced">handle 4 cm from where the robot thinks</option>
+        <option value="wet">wet, slippery apple</option>
+      </select>
+    </div>
+    <div class="views">
+      <figure><svg id="kitchen" viewBox="0 0 940 560" role="group" aria-label="Kitchen wall with 12 cabinets"></svg>
+        <figcaption>What the robot is considering. The apple shows where you hid it; the robot can't see that.</figcaption></figure>
+      <figure><img id="film" alt="Simulated robot arm in front of the kitchen cabinets">
+        <figcaption id="caption"></figcaption></figure>
+    </div>
+    <p class="note" id="note">Before you start, click any cabinet to hide the apple there. If the robot asks for help, choose "nothing wrong" to fix everything and put the apple back, then tell the robot.</p>
+  </section>
+  <section class="chat" aria-label="Conversation">
+    <div id="log" role="log"></div>
+    <form id="form">
+      <input id="say" aria-label="Talk to the robot" autocomplete="off" value="Get me an apple">
+      <button id="send">Say</button>
+    </form>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const COL = 100, LEFT = 20, UP = 40, LOW = 330;
+const wait = ms => new Promise(r => setTimeout(r, matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : ms));
+let kitchen, started, busy, carrying, round = 0;
+const READY = "The arm. The door and the apple move only if the gripper really pulls or carries them.";
+
+const x = col => LEFT + col * COL;
+const spot = n => { const [level, col] = kitchen.cabinets[n];
+  return level === "upper" ? { x:x(col), y:UP, h:150 } : { x:x(col), y:LOW, h:150 }; };
+
+function fixtures() {
+  const L = Object.fromEntries(Object.entries(kitchen.landmarks).map(([k, v]) => [k, x(v[1])]));
+  const box = (x, y, w, h, extra = "") => `<rect class="fix" x="${x}" y="${y}" width="${w}" height="${h}" rx="4" ${extra}/>`;
+  const name = (x, y, t) => `<text class="fixname" x="${x}" y="${y}">${t}</text>`;
+  const f = L.fridge, w = L.window, h = L["extractor hood"], s = L.stove, d = L.dishwasher;
+  return `<rect y="480" width="940" height="80" fill="#b9c9d1"/>
+    ${box(f+2, UP, 94, 440)}<path d="M${f+2} 200h94" stroke="#a9bdc7" stroke-width="2"/><path d="M${f+84} 140v44M${f+84} 216v70" stroke="#8ba4b0" stroke-width="5" stroke-linecap="round"/>${name(f+49, 120, "Fridge")}
+    ${box(w+4, UP, 92, 150, 'style="fill:#bfe0f2"')}<path d="M${w+50} ${UP}v150M${w+4} 115h92" stroke="#fff" stroke-width="4"/>${name(w+50, 210, "Window")}
+    <path class="fix" d="M${h+34} ${UP}h32v70l30 50h-92l30-50z"/>${name(h+50, 182, "Hood")}
+    <rect x="${L.fridge+100}" y="312" width="800" height="16" rx="3" fill="#f1ede4" stroke="#c9c2b2"/>
+    <path d="M${w+50} 312v-34q0-14 16-14t16 14" fill="none" stroke="#7c97a4" stroke-width="7"/><rect x="${w+14}" y="312" width="72" height="9" fill="#7c97a4"/>${name(w+28, 298, "Sink")}
+    ${box(s+2, LOW, 96, 150)}<rect x="${s+14}" y="${LOW+44}" width="72" height="66" rx="4" fill="#2b3c44"/><path d="M${s+12} 307h30M${s+58} 307h30" stroke="#2b3c44" stroke-width="7"/>${name(s+50, LOW+28, "Stove")}
+    ${box(d+2, LOW, 96, 150)}<path d="M${d+20} ${LOW+36}h60" stroke="#8ba4b0" stroke-width="5" stroke-linecap="round"/>${name(d+50, LOW+80, "Dishwasher")}`;
+}
+
+function draw() {
+  const cabs = Object.keys(kitchen.cabinets).map(n => {
+    const s = spot(n), [level, col] = kitchen.cabinets[n], ky = level === "upper" ? s.y + 122 : s.y + 28;
+    return `<g class="cab fits" id="cab${n}" tabindex="0" role="button" aria-label="${level} cabinet, column ${col}">
+      <rect class="box" x="${s.x+2}" y="${s.y}" width="96" height="${s.h}" rx="3"/>
+      <text class="inside" x="${s.x+56}" y="${s.y+75}"></text>
+      <g class="door"><rect class="face" x="${s.x+3}" y="${s.y+1}" width="94" height="${s.h-2}" rx="3"/>
+      <rect class="panel" x="${s.x+16}" y="${s.y+14}" width="68" height="${s.h-28}" rx="2"/><circle class="knob" cx="${s.x+88}" cy="${ky}" r="4.5"/></g></g>`;
+  }).join("");
+  $("kitchen").innerHTML = fixtures() + cabs + `
+    <line id="arm" opacity="0"/>
+    <g id="robot"><ellipse cx="0" cy="545" rx="46" ry="7" fill="#0002"/>
+      <rect x="-32" y="440" width="64" height="96" rx="20" fill="#fff" stroke="#8ba4b0" stroke-width="2"/>
+      <rect x="-28" y="392" width="56" height="44" rx="16" fill="#fff" stroke="#8ba4b0" stroke-width="2"/>
+      <rect x="-20" y="402" width="40" height="22" rx="10" fill="#16303c"/><circle cx="-8" cy="413" r="4" fill="#ffb627"/><circle cx="8" cy="413" r="4" fill="#ffb627"/>
+      <circle cx="-17" cy="535" r="9" fill="#48626e"/><circle cx="17" cy="535" r="9" fill="#48626e"/></g>
+    <g id="apple"><circle r="13" fill="var(--apple)" stroke="#fff" stroke-width="3"/><path d="M0-12q1-8 7-9" fill="none" stroke="#3b6b2e" stroke-width="3"/></g>`;
+  document.querySelectorAll(".cab").forEach(el => {
+    const n = +el.id.slice(3), move = () => { if (!started) reset(n); };
+    el.onclick = move;
+    el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); move(); } };
+  });
+  robotTo(470); appleAt(kitchen.apple_in);
+}
+const robotTo = px => $("robot").style.transform = `translateX(${px}px)`;
+const appleTo = (px, py) => $("apple").style.transform = `translate(${px}px,${py}px)`;
+const appleAt = n => { const s = spot(n); appleTo(s.x + 50, s.y + 48); };
+
+function shortlist(fits, opened) {
+  for (const n in kitchen.cabinets) {
+    const el = $("cab" + n);
+    el.classList.toggle("fits", fits.includes(+n) && !opened.includes(+n));
+    el.classList.toggle("out", !fits.includes(+n));
+  }
+  $("count").textContent = `Robot is considering ${fits.length} of 12`;
+}
+function add(kind, text, why) {
+  const el = document.createElement("div");
+  el.className = "msg " + kind; el.textContent = text;
+  if (why) { const w = document.createElement("span"); w.className = "why"; w.textContent = "Thinking: " + why; el.append(w); }
+  $("log").append(el); $("log").scrollTop = $("log").scrollHeight;
+  return el;
+}
+async function post(path, body = {}) {
+  let r;
+  try { r = await fetch(path, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) }); }
+  catch { throw new Error("The kitchen server isn't running. Start it again with: uv run server.py"); }
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+function setBusy(on) { busy = on; $("send").disabled = on; if (!on) $("say").focus({ preventScroll:true }); }
+
+async function reset(appleIn) {
+  round++;
+  try { kitchen = await post("/reset", appleIn ? { apple_in:appleIn } : {}); }
+  catch (e) { add("error", e.message); return; }
+  started = carrying = false; $("trouble").value = "none"; $("film").src = jpeg(kitchen.still); $("caption").textContent = READY; draw(); shortlist(Object.keys(kitchen.cabinets).map(Number), []);
+  $("log").replaceChildren(); $("say").value = "Get me an apple"; setBusy(false);
+}
+
+const jpeg = data => "data:image/jpeg;base64," + data;
+const SPEED = 2;
+async function play(step) {
+  const mine = round;
+  $("caption").textContent = `Shown at ${SPEED}x speed`;
+  for (const f of step.film) { if (mine !== round) return; $("film").src = jpeg(f); await new Promise(r => setTimeout(r, 1000 / kitchen.fps / SPEED)); }
+  $("caption").textContent = `The door swung ${Math.max(0, Math.round(step.angle))} degrees` + (step.closed_again ? ", then the arm shut it again." : { fetched:". The arm is holding the apple.", dropped:". The apple slipped out of the gripper.", missed:". The gripper came up empty." }[step.item] || ".");
+}
+
+async function openDoor(step) {
+  const s = spot(step.cabinet), el = $("cab" + step.cabinet), upper = s.y === UP;
+  robotTo(s.x + 50); await wait(950);
+  const arm = $("arm"), ky = upper ? s.y + 122 : s.y + 28;
+  Object.entries({ x1:s.x+50, y1:upper ? 400 : 450, x2:s.x+88, y2:ky, opacity:1 }).forEach(([k, v]) => arm.setAttribute(k, v));
+  await play(step);
+  if (!step.inside) { arm.setAttribute("opacity", 0); add("event", `The door did not open (${step.outcome}).`); return; }
+  const inside = el.querySelector(".inside");
+  if (step.inside !== "an apple") inside.textContent = step.inside;
+  el.classList.add("open"); await wait(700); arm.setAttribute("opacity", 0);
+  add("event", `Opened a cabinet: ${step.inside}` + (step.closed_again ? ". Shut it again." : ""));
+  if (step.item === "fetched") { carrying = true; appleTo(s.x + 50, 480); }
+  if (step.item === "dropped") add("event", "The apple slipped out of the gripper.");
+  if (step.item === "missed") add("event", "The gripper came up empty.");
+}
+
+async function talk(heard) {
+  const mine = round;
+  started = true; setBusy(true);
+  let next = { heard };
+  while (true) {
+    const thinking = add("event", "Thinking…");
+    let step;
+    try { step = await post("/step", next); }
+    catch (e) { if (mine !== round) return; thinking.remove(); add("error", e.message); $("say").value = heard; break; }
+    if (mine !== round) return;
+    thinking.remove(); add("robot", step.say, step.why);
+    shortlist(step.candidates, step.opened);
+    if (step.action === "open") { await openDoor(step); if (mine !== round) return; }
+    if (step.action === "finish" && carrying) {
+      robotTo(470); appleTo(470, 480);
+      $("count").textContent = `Apple fetched. Doors opened: ${step.opened.length} of 12`;
+    }
+    if (step.waiting) break;
+    next = {};
+  }
+  setBusy(false);
+}
+$("form").onsubmit = e => { e.preventDefault(); const t = $("say").value.trim();
+  if (!t || busy) return; $("say").value = ""; add("person", t); talk(t); };
+$("again").onclick = () => reset();
+$("trouble").onchange = async e => { try { await post("/trouble", { trouble:e.target.value }); } catch (err) { add("error", err.message); } };
+reset();
+</script>
+</body>
+</html>
