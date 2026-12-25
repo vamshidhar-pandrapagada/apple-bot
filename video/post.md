@@ -1,22 +1,21 @@
-I've recently become really interested in physical AI, and I'm actively learning about it. So I tried a small starter project: a simulated robot arm that fetches an apple from a kitchen.
+I've recently become really interested in physical AI, so I tried a small starter project: a simulated robot arm that fetches an apple from a kitchen.
 
-You ask for an apple. If it isn't clear which of the 12 cabinets to open, the robot asks. Then it opens the door, looks inside and picks the apple up.
+Here's what happens behind the scenes when a door handle is slippery (level 2 in the video):
 
-The fun part was making its life difficult:
+1️⃣ I make the handle slippery. The robot isn't told.
+2️⃣ The arm pulls and its fingers slide off. That's simulated physics, not a script.
+3️⃣ The AI is told that it slipped, and how hard the arm had pulled.
+4️⃣ It applies a simple rule: a slip after a light pull means a slippery handle, after a hard pull a stuck door. So it asks me to wipe the handle.
+5️⃣ I wipe it, and the arm tries again.
 
-🚪 Slippery handles and jammed doors
-💧 A wet apple that slides out of its grip
-🌑 A dark kitchen
-🍅 A tomato sitting right next to the apple
+The AI never moves the arm. It decides what to do and what to ask.
 
-The tomato taught me the most. In one test, the apple's stalk was hidden, and the AI could only label it "something unclear". So the robot moved, looked again from another angle, and picked the right one. You can see this in level 7 of the video.
+Jammed doors, a wet apple and a dark kitchen work much the same way. And if it can't tell an apple from a tomato, it looks again from another angle.
 
-To be clear, this is all simulation, and the arm's movements are programmed, not learned. The video replays real test runs, sped up and trimmed, on a redrawn version of the app's screen. I directed and tested it, and Claude Code wrote the code.
+It's all simulation, and the arm's movements are programmed, not learned. The video shows real test runs, sped up and trimmed, on a redrawn app screen. I directed and tested it; Claude Code wrote the code.
 
-It's only a start, but this space is incredibly interesting. Next, I want to explore how this plays out in the real world, where dexterity gets really hard. More to come!
+Next: the real world, where dexterity gets really hard. If you work in robotics, what should I learn next?
 
-If you work in robotics or physical AI, what should I learn or try next?
-
-Built with MuJoCo and the Franka Panda arm model from MuJoCo Menagerie (Google DeepMind), and Claude (Anthropic).
+Built with MuJoCo, its Franka Panda arm model (Google DeepMind) and Claude (Anthropic).
 
 #PhysicalAI #Robotics #LearningInPublic
