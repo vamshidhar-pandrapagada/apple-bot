@@ -46,6 +46,7 @@ class Opening:
     pull: float = 0.0                               # newtons, the hardest the arm pulled on the handle
     film: list[str] = field(default_factory=list)   # JPEG frames, base64
     views: list[dict] = field(default_factory=list) # what the robot's own camera saw, and at which frame
+    took: str | None = None                         # what is really in its hand; the robot's brain is not told
 
 
 class Kitchen:
@@ -60,12 +61,12 @@ class Kitchen:
         self.opened: list[int] = []
         self.arm = arm
 
-    def open(self, cabinet: int, looking_for: str = "apple") -> Opening:
+    def open(self, cabinet: int, looking_for: str = "apple", choose=None) -> Opening:
         contents = self.contents[cabinet]
         word = looking_for.lower().strip().rstrip("s")
         wanted = bool(word) and word in contents
         if self.arm:
-            result = self.arm.open(cabinet, contents, word)
+            result = self.arm.open(cabinet, contents, word, choose)
         else:
             result = Opening(contents, f"You opened cabinet {cabinet}. Inside: {contents}."
                              + (" You picked it up and are holding it." if wanted else ""),

@@ -15,7 +15,8 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from eyes import Eyes, mast
+import fruit
+from eyes import Eyes, by_rule, mast
 from sizes import APPLE_R, HANDLE_OUT, HANDLE_R, HEIGHT, RADIUS, THICK, WIDTH
 
 PANDA = Path(__file__).with_name("panda")
@@ -25,6 +26,8 @@ OPEN_ENOUGH = 70                              # degrees
 APPLE_AT = np.array([0.10, -WIDTH / 2, -HEIGHT / 2 + 0.018 + APPLE_R])  # from the hinge, at door height
 STEP_BACK = 0.35                              # metres the robot stands back to look at a door
 LOOKOUT = np.array([-0.65, 0.35, 0.0])        # hand out of the camera's way, from the hinge at door height
+ASIDE = 130                                   # degrees the arm turns away while the robot looks round
+LOOKS = 3                                     # most photos of one shelf before the robot makes up its mind
 GENTLE = 10.0                                 # newtons per finger for holding fruit
 
 
@@ -69,6 +72,9 @@ class Result:
     bumps: set = field(default_factory=set)  # parts of the arm, other than fingers, that hit something
     dark: bool = False           # the camera's picture was too dark to use
     seen_at: tuple | None = None # where the robot last saw the apple, or None if it could not see it
+    saw: list = field(default_factory=list)  # what it took everything on the shelf to be, if it could tell
+    took: str | None = None      # what is really in its hand. The robot is not told
+    tomato_at: tuple | None = None
 
 
 
@@ -79,6 +85,8 @@ class Scene:
     apple: tuple | None = tuple(APPLE_AT)  # where it starts, from the hinge at door height; None for no apple
     inside: str = ""
     around: str = ""
+    tomato: tuple | None = None            # where a tomato starts, measured like the apple
+    lean: tuple = (0.0, 0.0)               # degrees the apple is tipped over, and in which direction
 
 
 def build(door: Door, plan: Plan = Plan(), scene: Scene = Scene()) -> mujoco.MjModel:
@@ -91,8 +99,8 @@ def build(door: Door, plan: Plan = Plan(), scene: Scene = Scene()) -> mujoco.MjM
     xml = xml.replace('<option integrator="implicitfast"/>',
                       '<option integrator="implicitfast" cone="elliptic" impratio="10" timestep="0.002"/>'
                       '<asset><texture type="skybox" builtin="flat" '
-                      f'rgb1="{sky}" rgb2="{sky}" width="8" height="48"/></asset>'
-                      '<visual><global offwidth="640" offheight="480"/>'
+                      f'rgb1="{sky}" rgb2="{sky}" width="8" height="48"/>{fruit.XML}</asset>'
+                      '<visual><global offwidth="1280" offheight="960"/>'
                       f'<headlight ambient="{lit(.45)}" diffuse="{lit(.5)}" specular="{lit(.5)}"/></visual>')
     # The supplied gripper squeezes with under a newton on a thin bar. Give it a realistic force.
     old = 'gainprm="0.01568627451 0 0" biasprm="0 -100 -10"'
@@ -124,9 +132,17 @@ def build(door: Door, plan: Plan = Plan(), scene: Scene = Scene()) -> mujoco.MjM
     wood, dark = 'rgba=".18 .36 .45 1"', 'rgba=".85 .88 .9 1"'
     # The hinge is at the origin. The closed door runs along -y and swings towards -x, where the robot is.
     x, y, z = np.add(scene.apple or (0, 0, 0), [0, 0, door.height])
-    apple = f"""<body name="apple" pos="{x} {y} {z}"><freejoint name="apple"/>
-      <geom name="apple" type="sphere" size="{APPLE_R}" mass="{door.apple_mass}" rgba=".82 .2 .18 1" condim="6" priority="1"
-            friction="{door.apple_grip} .005 .002" solref=".004 1" solimp=".95 .99 .001"/></body>""" if scene.apple else ""
+    way = math.radians(scene.lean[1])
+    apple = f"""<body name="apple" pos="{x} {y} {z}" axisangle="{math.cos(way)} {math.sin(way)} 0 {math.radians(scene.lean[0])}"><freejoint name="apple"/>
+      <geom name="apple" type="sphere" size="{APPLE_R}" mass="{door.apple_mass}" rgba="0 0 0 0" condim="6" priority="1"
+            friction="{door.apple_grip} .005 .002" solref=".004 1" solimp=".95 .99 .001"/>
+      {fruit.APPLE}</body>""" if scene.apple else ""
+    # Much the same size, weight and red as the apple. Only its squat shape and green star give it away.
+    x, y, z = np.add(scene.tomato or (0, 0, 0), [0, 0, door.height])
+    tomato = f"""<body name="tomato" pos="{x} {y} {z}"><freejoint name="tomato"/>
+      <geom name="tomato" type="ellipsoid" size=".035 .035 .030" mass=".12" rgba=".85 .17 .11 1" condim="6" priority="1"
+            friction=".5 .005 .002" solref=".004 1" solimp=".95 .99 .001"/>
+      {fruit.TOMATO}</body>""" if scene.tomato else ""
     parts = f"""
     <light pos="-1.5 -1 2.5" dir=".6 .4 -1" diffuse="{lit(.5)}" specular="{lit(.3)}"/>
     <geom name="floor" type="plane" size="3 3 .1" rgba=".73 .79 .82 1"/>
@@ -139,6 +155,7 @@ def build(door: Door, plan: Plan = Plan(), scene: Scene = Scene()) -> mujoco.MjM
       {scene.inside}
     </body>
     {apple}
+    {tomato}
     {scene.around}
     <body name="door" pos="0 0 {door.height}">
       <joint name="hinge" type="hinge" axis="0 0 -1" range="0 1.92" damping=".4" frictionloss="{door.hinge_friction}"/>
@@ -149,7 +166,7 @@ def build(door: Door, plan: Plan = Plan(), scene: Scene = Scene()) -> mujoco.MjM
       <geom type="capsule" size=".005" fromto="0 {-out} -.075 {-HANDLE_OUT} {-out} -.075" mass=".02" rgba=".9 .92 .93 1"/>
       <geom type="capsule" size=".005" fromto="0 {-out} .075 {-HANDLE_OUT} {-out} .075" mass=".02" rgba=".9 .92 .93 1"/>
     </body>"""
-    return mujoco.MjModel.from_xml_string(xml.replace("<worldbody>", "<worldbody>" + parts, 1))
+    return mujoco.MjModel.from_xml_string(xml.replace("<worldbody>", "<worldbody>" + parts, 1), fruit.ASSETS)
 
 
 def handle_at(angle: float, radius: float = RADIUS) -> np.ndarray:
@@ -204,6 +221,21 @@ class Reacher:
             step = pinv @ error + (np.eye(7) - pinv @ J) @ (0.1 * (self.REST - self.q))
             self.q = np.clip(self.q + np.clip(step, -0.2, 0.2), self.low + 0.02, self.high - 0.02)
         return self.q.copy(), float(np.linalg.norm(error[:3])), float(np.linalg.norm(error[3:]))
+
+
+    def sees_past_arm(self, q, base, eye, point) -> bool:
+        """Whether the arm, with its joints at `q`, stays out of the camera's view of something apple-sized."""
+        m, d = self.model, self.data
+        d.qpos[[m.jnt_qposadr[j] for j in self.cols(m)]] = q
+        d.qpos[[m.joint(f"base_{a}").qposadr[0] for a in "xyz"]] = base
+        mujoco.mj_kinematics(m, d)
+        robot = {m.body(f"link{i}").id for i in range(1, 8)} | {m.body(b).id for b in ("hand", "left_finger", "right_finger")}
+        for across, up in ((0, 0), (0.05, 0), (-0.05, 0), (0, 0.05), (0, -0.05)):
+            hit, sight = np.array([-1], np.int32), point + [0, across, up] - eye
+            mujoco.mj_ray(m, d, eye, sight / np.linalg.norm(sight), None, 1, m.body("link0").id, hit)
+            if hit[0] >= 0 and m.geom_bodyid[hit[0]] in robot:
+                return False
+        return True
 
 
 def ease(t: float) -> float:
@@ -326,18 +358,21 @@ class Body:
 
 
 def attempt(door: Door = Door(), plan: Plan = Plan(), frame=None, scene: Scene = Scene(),
-            ajar: float = 0.0, then: str = "stop", seed: int = 0, show=None) -> Result:
+            ajar: float = 0.0, then: str = "stop", seed: int = 0, show=None, choose=by_rule) -> Result:
     """Look, reach, grip and pull. `ajar` is how far open the door already is, in degrees; the robot has to
     see that for itself. If the door opens, `then` says what next: "stop", "close" it again, or "fetch":
     look for an apple, take it out if there is one in reach, and close the door if there is none to be seen.
-    `frame(model, data)` is called after every simulation step, and `show(words, picture)` after every look."""
+    `frame(model, data)` is called after every simulation step, and `show(words, picture)` after every look.
+    `choose(things, photos)` decides which thing on the shelf is an apple: it returns its index, or None; names
+    for all of them, if it can tell; and whether another angle might settle it, in which case it is asked again
+    with one more photo, up to LOOKS in all. It is given only numbered photos and what the camera measured."""
     m = build(door, plan, scene)
     d = mujoco.MjData(m)
     d.qpos[m.joint("hinge").qposadr[0]] = math.radians(ajar)
     body = Body(m, d, door, frame)
     up, still = np.array([0, 0, door.height]), np.zeros(3)
     eyes = Eyes(m, (plan.stand_x, plan.stand_y, plan.stand_z), seed)
-    swing, spot, apple = math.radians(plan.swing), None, "left"
+    swing, spot, apple, saw = math.radians(plan.swing), None, "left", []
 
     def look():
         eyes.look(d, body.here[2])
@@ -347,19 +382,68 @@ def attempt(door: Door = Door(), plan: Plan = Plan(), frame=None, scene: Scene =
             show("It is too dark to see anything." if eyes.dark else words, eyes.picture)
 
     def find_apple():
+        """Look for an apple. If something on the shelf can't be made out, go and look from other sides."""
+        nonlocal saw, holding
         look()
-        found = eyes.apple()
-        tell("I can't see an apple." if found is None else "There's the apple." if in_reach(found) else
-             "I can see the apple, but it is out of my reach.")
+        things = eyes.things()
+        which, saw, unsure = None, [], False
+        if things:
+            photos, looked_from = [eyes.close_up(things)], [eyes.at]
+            which, saw, unsure = choose(things, photos)
+            eyes.label(which, saw)
+        folded, now = False, body.reach.q.copy()
+        tucked, *_ = body.reach.solve(*waiting[:2], rounds=60)
+        tucked[0] += math.radians(ASIDE)        # what `aside` amounts to: only the first joint turns
+        body.reach.q = now
+
+        def past_arm(move, eye, point):
+            return body.reach.sees_past_arm(tucked, move, eye + up, point + up)
+
+        while which is None and unsure and len(looked_from) < LOOKS:
+            base = eyes.vantage(things, looked_from, clear_of_door, past_arm)
+            if base is None:
+                break
+            tell("I can't tell what everything here is, so I'll look from another side.")
+            if not folded:                      # let go of the door, which stays put, and turn the arm out of the way
+                if holding:
+                    body.go(0.4)
+                    body.go(1.0, lambda s: at_door(swing, 0.18 * s))
+                    holding = False
+                else:
+                    body.go(1.5, glide(body.here, waiting))
+                body.go(1.5, lambda s: aside(s, still))
+                folded = True
+            start = body.here[2]
+            body.go(1.8, lambda s: aside(1, start + (base - start) * s))
+            eyes.turn(np.mean([t.middle for t in things], axis=0), base)
+            body.go(0.3)
+            look()
+            looked_from.append(eyes.at)
+            same = eyes.match(things)
+            if same:
+                photos.append(eyes.close_up(list(same.values()), list(same)))
+                which, saw, unsure = choose(things, photos)
+                eyes.label(which, saw)
+        found = None if which is None else things[which].middle
+        others = [name for i, name in enumerate(saw) if i != which]
+        tell(("I can't see an apple." if found is None else "There's the apple." if in_reach(found) else
+              "I can see the apple, but it is out of my reach.") + (f" I also see: {', '.join(others)}." if others else ""))
+        if folded:
+            eyes.turn()
+            start = body.here[2]
+            body.go(1.8, lambda s: aside(1, start * (1 - s)))
+            body.go(1.5, lambda s: aside(1 - s, still))
         return found
 
     def finish(outcome):
         eyes.close()
         now = math.degrees(d.qpos[body.hinge_q])
-        rest = tuple(float(v) for v in d.body("apple").xpos - up) if scene.apple else None
+        took = min((n for n in ("apple", "tomato") if scene_has(m, n)), default=None,
+                   key=lambda n: np.linalg.norm(d.body(n).xpos - tip_of(m, d))) if apple == "fetched" else None
+        rest, other = (tuple(float(v) for v in d.body(n).xpos - up) if scene_has(m, n) else None for n in ("apple", "tomato"))
         return Result(max(body.best, ajar), now, outcome, SAY[outcome], body.peak, body.touched,
                       float(body.felt[0]), float(body.felt[1]), apple, rest, body.bumps, eyes.dark,
-                      None if spot is None else tuple(float(v) for v in spot))
+                      None if spot is None else tuple(float(v) for v in spot), saw, took, other)
 
     # Stand back with the arm out of the way, and look at the door.
     body.place(up + LOOKOUT, hand_pose(0, plan.turn)[1], np.array([-STEP_BACK, 0, 0]))
@@ -381,13 +465,34 @@ def attempt(door: Door = Door(), plan: Plan = Plan(), frame=None, scene: Scene =
         position, rotation = hand_pose(angle, plan.turn, back, radius)
         return position + up, rotation, still
 
+    def aside(s, base):
+        """Beside the open door with the base moved over to `base`, and the arm turned a share `s` of the way
+        round behind it, where it can't hit or hide anything."""
+        a = math.radians(ASIDE * s)
+        turned = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+        middle = np.array(m.body("link0").pos)
+        return middle + turned @ (waiting[0] - middle) + base, turned @ waiting[1], still + base
+
+    def clear_of_door(move):
+        """Whether the base can slide straight from where it is to `move`, and from there back to its usual
+        place, well clear of the open door."""
+        end = handle_at(begin if was_open else swing, WIDTH)[:2]
+        for start in (body.here[2], still):
+            for s in np.linspace(0, 1, 9):
+                x = np.array([plan.stand_x, plan.stand_y]) + (start + (move - start) * s)[:2]
+                nearest = end * np.clip(x @ end / (end @ end), 0, 1)
+                if np.linalg.norm(x - nearest) < 0.25:
+                    return False
+        return True
+
     def losing_handle(word):
         def watch():
             return word if body.gap < HANDLE_R else "stuck" if body.lag > 0.05 else None
         return watch if plan.close_gripper else None
 
-    body.go(1.6, glide(body.here, at_door(begin, 0.18)))
-    outcome = None
+    waiting = at_door(begin, 0.18)              # beside the handle, holding nothing
+    body.go(1.6, glide(body.here, waiting))
+    outcome, holding = None, False
     if not was_open:
         body.go(1.3, lambda s: at_door(begin, 0.18 * (1 - s)))
         body.go(0.7, closed=plan.close_gripper)
@@ -410,18 +515,26 @@ def attempt(door: Door = Door(), plan: Plan = Plan(), frame=None, scene: Scene =
     if outcome not in (None, "opened"):
         return finish(outcome)
 
+    if not was_open:
+        waiting, holding = at_door(swing, 0.18), True
     if then == "fetch":
         spot = find_apple()
         apple = "unseen" if spot is None else "left" if in_reach(spot) else "beyond"
     if apple == "left" and then == "fetch":
-        if not was_open:
+        if holding:
             body.go(0.4)
             body.go(1.0, lambda s: at_door(swing, 0.18 * s))
+            holding = False
         apple = fetch(body, spot + up)
         if apple != "fetched":                  # step back and see where it went
             body.go(1.5, glide(body.here, body.outside))
+            before = saw
             spot = find_apple()
+            saw = before                        # what was there is what it saw before it reached in
     elif not was_open and (then == "close" or apple == "unseen"):
+        if not holding:                         # it let go to look round, so take hold again
+            body.go(1.0, lambda s: at_door(swing, 0.18 * (1 - s)))
+            body.go(0.7, closed=True)
         lost = body.go(plan.pull_time, lambda s: at_door(swing * (1 - s)), closed=True, watch=losing_handle("slipped"))
         if not lost:
             body.go(0.4)

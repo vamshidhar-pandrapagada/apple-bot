@@ -1,24 +1,33 @@
 """Checks that need no API key: a scripted stand-in replaces Claude.   uv run python -m unittest"""
+import base64
+import io
 import json
 import unittest
 from types import SimpleNamespace as NS
 
+from PIL import Image
+
 from arm import Arm
-from brain import SYSTEM, BrainError, Robot
+from brain import LOOK, MORE_PHOTOS, ONE_PHOTO, SYSTEM, BrainError, Robot
 from evaluate import OFFERS_APPLIANCE, broken_promises
 from kitchen import CABINETS, Kitchen
 
 
 class ScriptedClaude:
-    """Returns canned decisions and records everything the robot sent."""
+    """Returns canned decisions and records everything the robot sent. `sees` are its answers about photos."""
 
-    def __init__(self, *decisions):
+    def __init__(self, *decisions, sees=()):
         self.decisions, self.sent = list(decisions), []
+        self.sees, self.looks = list(sees), []
         self.beta = NS(messages=self)
 
     def create(self, **request):
-        self.sent.append(json.dumps(request["messages"], default=str))
-        text = json.dumps(self.decisions.pop(0))
+        if "system" in request:
+            self.sent.append(json.dumps(request["messages"], default=str))
+            text = json.dumps(self.decisions.pop(0))
+        else:
+            self.looks.append(request["messages"])
+            text = json.dumps(self.sees.pop(0) if self.sees else {"names": ["apple"], "pick": 1, "look_again": False})
         return NS(stop_reason="end_turn", usage=NS(input_tokens=0, output_tokens=0),
                   content=[NS(type="text", text=text)])
 
@@ -107,6 +116,65 @@ class RobotTest(unittest.TestCase):
             self.assertEqual(Kitchen(7, arm=arm).open(7).item, "fetched")
             spots.add(arm.apple_at.get(7) or arm.somewhere())
         self.assertEqual(len(spots), 3)
+
+    def test_claude_gets_only_the_photo_and_the_name_of_the_item(self):
+        claude = ScriptedClaude(act("open", 7), sees=[{"names": ["?", "?"], "pick": None, "look_again": False}])
+        Robot(Kitchen(7, arm=Arm({7: "tomato"}, seed=2)), claude).step("Near the fridge")
+        (message,), = claude.looks
+        image, text = message["content"]
+        self.assertEqual(text["text"], LOOK.format(item="apple", photos=ONE_PHOTO))
+        self.assertNotIn("tomato", text["text"])
+        photo = Image.open(io.BytesIO(base64.b64decode(image["source"]["data"])))
+        self.assertEqual((photo.format, photo.info), ("PNG", {}))        # nothing tucked into the file
+        self.assertGreater(min(photo.size), 300)
+
+    def test_when_unsure_claude_gets_every_photo_so_far(self):
+        unsure = {"names": ["something unclear"], "pick": None, "look_again": True}
+        claude = ScriptedClaude(act("open", 7), act("finish"), sees=[unsure, {"names": ["apple"], "pick": 1, "look_again": False}])
+        robot = Robot(Kitchen(7, arm=Arm(seed=2)), claude)
+        step = robot.step("Near the fridge")
+        self.assertEqual((step.item, step.took), ("fetched", "apple"))
+        first, second = ([part["type"] for part in look[0]["content"]] for look in claude.looks)
+        self.assertEqual((first, second), (["image", "text"], ["image", "image", "text"]))
+        self.assertEqual(claude.looks[1][0]["content"][-1]["text"], LOOK.format(item="apple", photos=MORE_PHOTOS))
+        robot.step()
+        self.assertNotIn("unclear", claude.sent[1])
+
+    def test_after_a_drop_it_still_knows_what_it_reached_for(self):
+        unclear = {"names": ["something unclear"], "pick": None, "look_again": False}
+        claude = ScriptedClaude(act("open", 7), act("ask"),
+                                sees=[{"names": ["apple"], "pick": 1, "look_again": False}, unclear])
+        robot = Robot(Kitchen(7, arm=Arm({7: "wet"}, seed=2)), claude)
+        self.assertEqual(robot.step("Near the fridge").item, "dropped")
+        robot.step()
+        self.assertEqual(len(claude.looks), 2)
+        self.assertIn("Inside: apple.", claude.sent[1])
+        self.assertNotIn("unclear", claude.sent[1])
+
+    def test_tomato_instead_of_the_apple_is_left_alone(self):
+        claude = ScriptedClaude(act("open", 7), act("ask"), sees=[{"names": ["tomato"], "pick": None, "look_again": False}])
+        robot = Robot(Kitchen(7, arm=Arm({7: "swapped"}, seed=2)), claude)
+        step = robot.step("Near the fridge")
+        self.assertEqual((step.inside, step.took, step.closed_again), ("tomato", None, True))
+        robot.step()
+        self.assertIn("Inside: tomato. None of it is an apple.", claude.sent[1])
+
+    def test_a_wrong_choice_is_really_wrong_and_the_robot_is_not_told(self):
+        kitchen = Kitchen(7, arm=Arm({7: "tomato"}, seed=2))
+        tomato = 1 if kitchen.arm.arrange(7) or kitchen.arm.tomato_at[7][1] > kitchen.arm.apple_at[7][1] else 2
+        claude = ScriptedClaude(act("open", 7), act("finish"), sees=[{"names": ["apple", "apple"], "pick": tomato, "look_again": False}])
+        robot = Robot(kitchen, claude)
+        self.assertEqual(robot.step("Near the fridge").took, "tomato")
+        robot.step()
+        self.assertNotIn("tomato", claude.sent[1])
+
+    def test_an_unusable_answer_about_a_photo_can_be_retried(self):
+        claude = ScriptedClaude(act("open", 7), act("open", 7), sees=[{"names": ["apple"], "pick": 5, "look_again": False}])
+        robot = Robot(Kitchen(7, arm=Arm(seed=2)), claude)
+        with self.assertRaises(BrainError):
+            robot.step("Near the fridge")
+        self.assertEqual(robot.messages, [])
+        self.assertEqual(robot.step("Near the fridge").took, "apple")
 
     def test_robot_feels_the_difference_but_is_not_told_the_cause(self):
         said = {t: Kitchen(7, arm=Arm({7: t})).open(7).report for t in ("oily", "jammed")}

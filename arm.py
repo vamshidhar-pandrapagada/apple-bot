@@ -11,6 +11,7 @@ from PIL import Image
 
 from door import (APPLE_AT, HANDLE_OUT, OPEN_ENOUGH, HEIGHT, RADIUS, WIDTH, Door, Plan, Reacher, Scene, attempt, build,
                   hand_pose, in_reach)
+from eyes import by_rule
 from kitchen import CABINETS, LANDMARKS, Opening
 
 COLUMN = WIDTH + 0.02                      # metres between neighbouring cabinets
@@ -25,6 +26,9 @@ TROUBLES = {
     "misplaced": Door(handle_error=0.04),
     "wet": Door(apple_grip=0.05),
     "dark": Door(light=0.03),
+    "wet tomato": Door(apple_grip=0.05),   # both at once, for the scored conversations
+    "tomato": Door(),                      # a tomato beside the apple
+    "swapped": Door(),                     # a tomato where the apple should be
 }
 
 SOMETHING = '<geom type="box" size=".06 .09 .05" pos=".14 0 {z}" rgba=".9 .78 .5 1"/>'  # anything but the apple
@@ -65,7 +69,7 @@ def scenery(cabinet: int) -> str:
 
 
 # What a person can do to help. Each does only what it says, so the wrong help changes nothing.
-CURES = {"wipe": "oily", "free": "jammed", "dry": "wet", "light": "dark"}
+CURES = {"wipe": "oily", "free": "jammed", "dry": "wet", "light": "dark", "clear": "tomato", "apple": "swapped"}
 HELP = (*CURES, "crack", "open", "front")
 
 TOO_DARK = "The picture from your camera was almost black, so you could not make anything out."
@@ -120,10 +124,20 @@ class Arm:
         self.trouble, self.film, self.rng = trouble or {}, film, random.Random(seed)
         self.ajar: dict[int, float] = {}
         self.apple_at: dict[int, tuple] = {}     # where the apple really is. The robot has to look for it
+        self.tomato_at: dict[int, tuple] = {}
+        self.lean: dict[int, tuple] = {}         # how the apple is lying
 
     def somewhere(self) -> tuple:
         """A new spot on the shelf, towards the front, so the arm can't succeed by habit."""
         return self.rng.uniform(0.05, 0.18), self.rng.uniform(-0.26, -0.13), float(APPLE_AT[2])
+
+    def arrange(self, cabinet: int):
+        """Put the apple somewhere new, lying any way up, and choose where a tomato beside it would go."""
+        x, y, z = self.apple_at[cabinet] = self.somewhere()
+        self.lean[cabinet] = self.rng.uniform(0, 100), self.rng.uniform(0, 360)
+        gap = self.rng.uniform(0.08, 0.12)
+        sides = [s for s in (y - gap, y + gap) if -0.33 < s < -0.065]
+        self.tomato_at[cabinet] = max(0.06, x + self.rng.uniform(-0.02, 0.03)), self.rng.choice(sides), z + 0.002
 
     def fix(self):
         """A person sorts everything out: doors open easily and the apple is dry and back at the front."""
@@ -131,8 +145,11 @@ class Arm:
 
     def help(self, cabinet: int, action: str):
         """A person lends a hand at one cabinet."""
-        if CURES.get(action) == self.trouble.get(cabinet, "none"):
+        trouble = self.trouble.get(cabinet, "none")
+        if CURES.get(action) == trouble:
             del self.trouble[cabinet]
+        elif action == "dry" and trouble == "wet tomato":
+            self.trouble[cabinet] = "tomato"
         elif action == "crack":
             self.ajar[cabinet] = max(15.0, self.ajar.get(cabinet, 0.0))
         elif action == "open":
@@ -145,25 +162,35 @@ class Arm:
         return replace(TROUBLES[self.trouble.get(cabinet, "none")], height=LEVEL[CABINETS[cabinet][0]],
                        light=TROUBLES["dark"].light if dark else 1.0)
 
-    def open(self, cabinet: int, contents: str, item: str) -> Opening:
-        """Pull the door and look for the item. If it is not there, push the door shut again."""
-        has_apple = "apple" in contents
-        apple = self.apple_at.setdefault(cabinet, self.somewhere()) if has_apple else None
-        shelf = "" if has_apple else SOMETHING.format(z=-HEIGHT / 2 + 0.068)
+    def open(self, cabinet: int, contents: str, item: str, choose=None) -> Opening:
+        """Pull the door and look for the item. If it is not there, push the door shut again.
+        `choose` decides which thing in the photo is the item; see `attempt`."""
+        trouble = self.trouble.get(cabinet)
+        has_apple = "apple" in contents and trouble != "swapped"
+        if "apple" in contents and cabinet not in self.apple_at:
+            self.arrange(cabinet)
+        apple = self.apple_at[cabinet] if has_apple else None
+        tomato = self.tomato_at[cabinet] if "apple" in contents and trouble in ("tomato", "swapped", "wet tomato") else None
+        if trouble == "swapped" and tomato:
+            contents = "a tomato"
+        shelf = "" if apple or tomato else SOMETHING.format(z=-HEIGHT / 2 + 0.068)
         camera, views = Camera(cabinet) if self.film else None, []
         already_open = self.ajar.get(cabinet, 0.0) >= OPEN_ENOUGH
-        # It looks for apples itself. It can't recognise anything else, so for other things it is told.
+        # It looks for apples itself. It can't pick up anything else, so for other things it is told.
         search = item == "apple"
         then = "fetch" if search else "stop" if item and item in contents else "close"
-        r = attempt(self.door(cabinet), frame=camera, scene=Scene(apple, shelf, scenery(cabinet)),
-                    ajar=self.ajar.get(cabinet, 0.0), then=then, seed=self.rng.randrange(2 ** 31),
+        r = attempt(self.door(cabinet), frame=camera,
+                    scene=Scene(apple, shelf, scenery(cabinet), tomato, self.lean.get(cabinet, (0.0, 0.0))),
+                    ajar=self.ajar.get(cabinet, 0.0), then=then, seed=self.rng.randrange(2 ** 31), choose=choose or by_rule,
                     show=lambda words, picture: views.append(
                         {"at": len(camera.frames) if camera else 0, "say": words, "picture": jpeg(picture)}))
         if camera:
             camera.close()
         self.ajar[cabinet] = r.left_at if r.left_at > 2 else 0.0
-        if has_apple and r.apple != "fetched":
+        if apple and r.took != "apple":
             self.apple_at[cabinet] = r.apple_at
+        if tomato and r.took != "tomato":
+            self.tomato_at[cabinet] = r.tomato_at
         inside, shut = None, "You closed it again." if r.left_at < 2 else "You left it open."
         if r.outcome != "opened":
             report = (f"You tried to open cabinet {cabinet}. {TOO_DARK if r.dark else HAPPENED[r.outcome].format(pull=r.pull)} "
@@ -173,15 +200,20 @@ class Arm:
             report = f"The door of cabinet {cabinet} was already open. " if already_open else f"You opened cabinet {cabinet}. "
             if search and r.dark:
                 report += f"{TOO_DARK} {shut}"
-            elif search and has_apple and r.apple == "unseen":
-                report += f"You looked inside but could not see an apple. Parts of the cabinet were hidden from your camera. {shut}"
+            elif search and r.apple != "unseen":
+                inside = contents
+                report += f"Inside: {', '.join(r.saw) or contents}. {self.picked(r)}"
+            elif search and r.saw:
+                inside = ", ".join(r.saw)
+                report += f"Inside: {inside}. None of it is an apple. {shut}"
+            elif search and (apple or tomato):
+                report += f"You looked inside but could not make out an apple. {shut}"
             else:
                 inside = contents
                 report += f"Inside: {contents}. " + (
-                    self.picked(r) if search and has_apple else
                     "You have not picked it up, because apples are the only thing you know how to pick up." if then == "stop" else shut)
         return Opening(inside, report, r.outcome, r.angle, r.outcome == "opened" and r.left_at < 2,
-                       r.apple, r.pull, camera.frames if camera else [], views if camera else [])
+                       r.apple, r.pull, camera.frames if camera else [], views if camera else [], r.took)
 
     @staticmethod
     def picked(r) -> str:

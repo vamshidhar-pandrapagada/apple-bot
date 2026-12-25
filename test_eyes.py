@@ -8,10 +8,12 @@ import numpy as np
 
 import door
 from door import APPLE_AT, Door, Scene, attempt
-from eyes import Eyes
+from eyes import Eyes, by_rule
 
 REAL_BUILD = door.build
 SHELF = float(APPLE_AT[2]) - door.APPLE_R          # height of the shelf, from the middle of the door
+
+PAIR = Scene((0.10, -0.15, float(APPLE_AT[2])), tomato=(0.10, -0.24, float(APPLE_AT[2])))
 
 
 def invisible(name):
@@ -51,9 +53,81 @@ class EyesTest(unittest.TestCase):
         self.assertEqual((r.outcome, r.touched_by), ("unseen", set()))
 
     def test_goes_where_its_eyes_say_even_when_they_are_wrong(self):
-        with mock.patch.object(Eyes, "apple", lambda self: np.array([0.10, -0.13, APPLE_AT[2]])):
-            r = attempt(scene=Scene((0.10, -0.26, float(APPLE_AT[2]))), then="fetch")
+        real = Eyes.things
+
+        def mistaken(eyes):
+            things = real(eyes)
+            for t in things:
+                t.middle = t.middle + [0, 0.12, 0]
+            return things
+        with mock.patch.object(Eyes, "things", mistaken):
+            r = attempt(scene=Scene((0.10, -0.25, float(APPLE_AT[2]))), then="fetch")
         self.assertEqual(r.apple, "missed")
+
+    def test_finds_both_fruits_but_simple_rules_cannot_choose(self):
+        counted = []
+
+        def count(things, photos):
+            counted.append(len(things))
+            return by_rule(things, photos)
+        r = attempt(scene=PAIR, then="fetch", choose=count)
+        self.assertEqual((counted, r.apple, r.took), ([2], "unseen", None))
+
+    def test_takes_whichever_fruit_it_is_told_to(self):
+        for chosen, fruit in enumerate(("apple", "tomato")):    # left to right
+            r = attempt(scene=PAIR, then="fetch", choose=lambda things, photos: (chosen, ["?", "?"], False))
+            self.assertEqual((r.apple, r.took, r.bumps), ("fetched", fruit, set()))
+            left = r.tomato_at if fruit == "apple" else r.apple_at
+            self.assertLess(np.abs(np.subtract(left, PAIR.tomato if fruit == "apple" else PAIR.apple)).max(), 0.02)
+
+    def unsure_until(self, enough, **kw):
+        """An errand by a chooser that can't tell until it has `enough` photos, then takes the first thing."""
+        sizes, said = [], []
+
+        def choose(things, photos):
+            sizes.append(len(photos))
+            return (0 if len(photos) >= enough else None), ["?"] * len(things), len(photos) < enough
+        r = attempt(then="fetch", choose=choose, show=lambda words, picture: said.append(words), **kw)
+        return r, sizes, said
+
+    def test_looks_from_another_side_when_unsure(self):
+        for ajar in (0, 85):                                   # holding the door, and with it already open
+            r, sizes, said = self.unsure_until(2, scene=PAIR, ajar=ajar)
+            self.assertEqual((sizes, r.apple, r.took, r.bumps), ([1, 2], "fetched", "apple", set()), ajar)
+            self.assertEqual(sum("another side" in words for words in said), 1)
+
+    def test_gives_up_after_a_few_looks_and_shuts_the_door(self):
+        r, sizes, _ = self.unsure_until(99, scene=PAIR)
+        self.assertEqual((sizes, r.apple, r.took, r.bumps), ([1, 2, 3], "unseen", None, set()))
+        self.assertLess(r.left_at, 2)
+        self.assertLess(np.abs(np.subtract(r.apple_at, PAIR.apple)).max(), 0.02)
+
+    def test_does_not_look_again_when_sure(self):
+        sizes = []
+
+        def choose(things, photos):
+            sizes.append(len(photos))
+            return None, ["tomato"], False
+        r = attempt(scene=Scene(None, tomato=PAIR.tomato), then="fetch", choose=choose)
+        self.assertEqual((sizes, r.apple), ([1], "unseen"))
+        self.assertLess(r.left_at, 2)
+
+    def test_another_side_really_is_another_side(self):
+        """The things keep their numbers, and are seen from at least 25 degrees away."""
+        at, spots, real = [], [], Eyes.look
+
+        def look(eyes, data, rails):
+            real(eyes, data, rails)
+            at.append(eyes.at)
+        with mock.patch.object(Eyes, "look", look), mock.patch.object(
+                Eyes, "match", lambda eyes, things, match=Eyes.match: spots.append((things, match(eyes, things))) or spots[-1][1]):
+            self.unsure_until(2, scene=PAIR)
+        a, b = (np.subtract(PAIR.apple, p) for p in at[1:3])
+        self.assertGreater(np.degrees(np.arccos(a @ b / np.linalg.norm(a) / np.linalg.norm(b))), 25)
+        (things, same), = spots
+        self.assertEqual(sorted(same), [0, 1])
+        for n, fruit in enumerate((PAIR.apple, PAIR.tomato)):
+            self.assertLess(np.linalg.norm(same[n].middle - fruit), 0.015)
 
     def test_nothing_else_red_or_round_is_taken_for_an_apple(self):
         red, green = 'rgba=".82 .2 .18 1"', 'rgba=".3 .6 .2 1"'

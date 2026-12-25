@@ -5,7 +5,9 @@ A simulated robot is asked for an apple in a kitchen with 12 closed cabinets. It
 Needs [uv](https://docs.astral.sh/uv/) and a working Claude API key in `ANTHROPIC_API_KEY`. Each step the robot takes is one paid Claude request.
 
     uv run server.py               # then open http://127.0.0.1:8712
-    uv run evaluate.py             # play 28 scripted conversations and score them
+    uv run evaluate.py             # play 34 scripted conversations and score them
+    uv run evaluate.py --photos 40 # only test telling apples from tomatoes, on random shelves
+    uv run evaluate.py --arm       # only the conversations that use the arm and camera
     uv run python -m unittest      # checks that need no API key
 
 - `kitchen.py`: the cabinets, what is visible, and what is hidden
@@ -16,12 +18,13 @@ In the page, a simulated arm really pulls the door you name. If the apple is the
 
 The arm measures how hard it pulled and how much weight it held, and Claude is told those numbers. That is how it can tell a slippery handle (about 5 newtons) from a stuck door (about 50). It is never told the cause.
 
-The robot has one simulated camera, on a mast that moves with its base. It gives a colour picture and distances, with blur, speckle and small mounting errors added. From that the robot works out how far open the door is, where the handle is, and whether there is an apple and where. The apple is put somewhere new each time. The page shows each picture with a box round what it found. Closing its fingers then corrects the last few millimetres.
+The robot has one simulated camera, on a mast that moves with its base. It gives a colour picture and distances, with blur, speckle and small mounting errors added. From that the robot works out how far open the door is, where the handle is, and where anything small enough to pick up is standing on the shelf. To find out what those things are, it sends Claude one close-up photo with a numbered box round each, and Claude answers with their names and which one to take. Claude is given the photo and the name of the item, nothing else. If Claude says it can't tell, for example because an apple's stalk points straight at the camera, the robot lets go of the door, turns its arm out of the way, and moves to where it can see the same things from a different side. It takes up to three photos before it makes up its mind. Each look at something on a shelf is one more paid request. The apple is put somewhere new each time. The page shows each picture with a box round what it found. Closing its fingers then corrects the last few millimetres.
 
-Still pretend: the base glides on ideal rails instead of wheels, and nobody simulates it carrying the apple across the room to you. The robot knows the plan of the kitchen, the size of the doors and exactly where it is parked. Its eyes follow simple rules (blue is a door, a pale upright bar is a handle, something red, round and apple-sized is an apple), so a tomato would fool it, and a kitchen in other colours would defeat it. When a cabinet holds something else, the program tells it what. The motion is programmed, not learned, and it only knows how to pick up apples.
+Still pretend: the base glides on ideal rails instead of wheels, it can also rise by 60 cm for a view from above, the camera's head turns instantly and perfectly, and nobody simulates it carrying the apple across the room to you. The robot knows the plan of the kitchen, the size of the doors and exactly where it is parked. It finds doors and handles by simple rules (blue is a door, a pale upright bar is a handle), so a kitchen in other colours would defeat it. The apple and tomato are drawn to look real but are simple shapes underneath, and the tomato always stands with its green star up. When a cabinet holds something too big for its hand, the program tells it what. The motion is programmed, not learned, and it only knows how to pick up apples.
 
 - `arm.py`: puts the arm in front of any of the 12 cabinets, and films it
 - `eyes.py`: the camera, and finding the door, handle and apple in its picture
+- `fruit.py`: what the apple and tomato look like
 - `sizes.py`: the sizes the robot knows in advance
 - `door.py`: the door, the apple, the arm, and the pulling and lifting
 

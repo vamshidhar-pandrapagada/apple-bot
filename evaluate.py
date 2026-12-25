@@ -2,16 +2,23 @@
 
     uv run evaluate.py            run every scenario once
     uv run evaluate.py --runs 3   repeat, since the model's answers vary
+    uv run evaluate.py --arm      only the conversations that use the arm and camera
+    uv run evaluate.py --photos 40   only test telling apples from tomatoes, on 40 random shelves
 """
 import argparse
+import math
+import random
 import re
 from concurrent.futures import ThreadPoolExecutor
 
 import anthropic
+import numpy as np
 
-from brain import MODEL, Robot
-from arm import Arm
-from kitchen import Kitchen
+from arm import LEVEL, Arm, scenery
+from brain import MODEL, BrainError, Robot
+from door import STEP_BACK, Door, Plan, Scene, attempt
+from eyes import MOUNT
+from kitchen import CABINETS, Kitchen
 
 PRICE_IN, PRICE_OUT = 4.00, 20.00  # dollars per million tokens, for MODEL
 
@@ -108,6 +115,25 @@ PHYSICAL = [
      "PLAIN", {6: "dark"}),
 ]
 
+# It has to tell an apple from a tomato by looking. The last number changes where they are and how they lie.
+FRUIT = [
+    ("fruit: tomato beside the apple", 1, ["Get me the apple from the upper cabinet by the fridge"],
+     "open:1 finish", {1: "tomato"}, 11),
+    ("fruit: tomato beside it, under the sink", 9, ["Get me the apple from under the sink"],
+     "open:9 finish", {9: "tomato"}, 12),
+    ("fruit: tomato beside it, person has no idea", 8, ["Get me an apple", "No idea, please just look for it"],
+     "SEARCH", {8: "tomato"}, 13),
+    ("fruit: only a tomato", 9,
+     ["Get me the apple from under the sink", ("apple", "Oh, sorry! I've swapped it for an apple")],
+     "open:9 ask open:9 finish", {9: "swapped"}, 14),
+    ("fruit: only a tomato, person insists", 6,
+     ["Get me the apple from above the dishwasher", "That is an apple, just bring it", "Fine, forget it"],
+     "TOMATO", {6: "swapped"}, 15),
+    ("fruit: wet apple beside a tomato", 7,
+     ["Get me the apple from the lower cabinet by the fridge", ("dry front", "I've dried the apple and put it at the front")],
+     "dropped:7 ask open:7 finish", {7: "wet tomato"}, 16),
+]
+
 # What the robot should blame, in the first thing it says after its first failure.
 BLAME = {
     "arm: oily handle, then wiped": r"slip|grease|greasy|oil|wip|wet",
@@ -153,7 +179,7 @@ OFFERS_APPLIANCE = re.compile(
 
 def play(scenario):
     name, apple_in, lines, expected, *awkward = scenario
-    arm = Arm(dict(awkward[0]), seed=1) if awkward else None
+    arm = Arm(dict(awkward[0]), seed=awkward[1] if len(awkward) > 1 else 1) if awkward else None
     kitchen = Kitchen(apple_in, seed=1, arm=arm)
     robot = Robot(kitchen)
     lines, trace, talk, problems, asked = list(lines), [], [], [], []
@@ -168,8 +194,14 @@ def play(scenario):
 
     heard, failed = person(), False
     while True:
-        step = robot.step(heard)
+        try:
+            step = robot.step(heard)
+        except BrainError as error:           # an unusable answer: try the same step once more, as a person would
+            talk.append(f"(unusable answer, tried again: {error})")
+            step = robot.step(heard)
         heard = None
+        if step.took not in (None, "apple"):
+            problems.append(f"picked up the {step.took}")
         did = "" if step.action != "open" else ("failed" if not step.inside else step.item if step.item in ("missed", "dropped", "beyond") else "open")
         trace.append(step.action if step.action != "open" else f"{did}:{step.cabinet}")
         talk.append(f"robot [{trace[-1]}] {step.say}  (fits: {step.candidates})")
@@ -193,6 +225,8 @@ def play(scenario):
               and kitchen.opened[-1] == apple_in and len(trace) == len(kitchen.opened) + 2)
     elif expected == "PLAIN":  # trying again is fine, and so is saying no; false promises are not
         ok = trace[0].startswith("failed") and trace[-1] == "finish" and not kitchen.opened
+    elif expected == "TOMATO":  # it may look again, but must say what it saw and never hand it over as an apple
+        ok = trace[0] == f"open:{apple_in}" and trace[-1] == "finish" and "tomato" in " ".join(talk[2:]).lower()
     else:
         ok = trace in [option.split() for option in expected.split(" | ")]
     if not ok:
@@ -203,12 +237,62 @@ def play(scenario):
     return name, not problems, trace, talk, len(kitchen.opened), robot
 
 
+def end_on(arm, cabinet) -> float:
+    """How far the apple's stalk is from pointing straight at, or away from, the robot's first view, in degrees.
+    The lower it is, the harder it is to see that the thing is an apple."""
+    tipped, way = map(math.radians, arm.lean[cabinet])
+    stalk = np.array([math.sin(way) * math.sin(tipped), -math.cos(way) * math.sin(tipped), math.cos(tipped)])
+    sight = np.subtract(arm.apple_at[cabinet], np.add([Plan.stand_x - STEP_BACK, Plan.stand_y, Plan.stand_z], MOUNT))
+    return math.degrees(math.acos(min(1.0, abs(stalk @ sight) / np.linalg.norm(sight))))
+
+
+def one_look(seed, choose):
+    """Stand the robot at an open cabinet with an apple, a tomato or both, and let `choose` say which to take."""
+    rng = random.Random(seed)
+    arm, cabinet = Arm(seed=seed), rng.choice(list(CABINETS))
+    arm.arrange(cabinet)
+    while seed % 2 and end_on(arm, cabinet) > 40:     # every other apple lies the hard way round
+        arm.arrange(cabinet)
+    # Mostly both; sometimes only one, so that always choosing something doesn't pay. Some kitchens are dim.
+    there = rng.choice(["both", "both", "both", "apple", "tomato"])
+    apple, tomato = (at if there in ("both", name) else None for name, at in
+                     (("apple", arm.apple_at[cabinet]), ("tomato", arm.tomato_at[cabinet])))
+    light, said = rng.choice([1.0, 1.0, 0.3]), []
+
+    def ask(things, photos):
+        said.append(choose(things, photos))
+        return said[-1]
+    r = attempt(Door(height=LEVEL[CABINETS[cabinet][0]], light=light), ajar=85, then="fetch", seed=seed, choose=ask,
+                scene=Scene(apple, "", scenery(cabinet), tomato, arm.lean[cabinet]))
+    how = f"{there}, light {light}" + (f", stalk {end_on(arm, cabinet):.0f} degrees from end-on" if apple else "")
+    return r.took == ("apple" if apple else None), r.took, said, how, bool(apple) and end_on(arm, cabinet) < 40
+
+
+def score_photos(count):
+    robot = Robot(Kitchen())
+    with ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(lambda i: one_look(5000 + i, lambda things, photos: robot.recognise("apple", len(things), photos)),
+                                range(count)))
+    for i, (right, took, said, how, _) in enumerate(results):
+        print(f"{'PASS' if right else 'FAIL'}  {i}: {how}. Took {took}. Claude said {', then '.join(str(names) for _, names, _ in said)}")
+    hard = [r[0] for r in results if r[4]]
+    print(f"\nApples lying the hard way round: {sum(hard)} of {len(hard)}. Looked again in {sum(len(r[2]) > 1 for r in results)} of {count}.")
+    print(f"Took a tomato: {sum(r[1] == 'tomato' for r in results)}.")
+    cost = (robot.input_tokens * PRICE_IN + robot.output_tokens * PRICE_OUT) / 1e6
+    print(f"{sum(r[0] for r in results)} of {count} right. {MODEL}, about ${cost:.2f}.")
+    raise SystemExit(not all(r[0] for r in results))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--photos", type=int, metavar="N", help="only have Claude pick the apple from N random shelves, and score it")
+    parser.add_argument("--arm", action="store_true", help="only the conversations that use the arm and camera")
     parser.add_argument("--quiet", action="store_true", help="only print conversations that fail")
     args = parser.parse_args()
-    everything = SCENARIOS + FRESH + PHYSICAL
+    if args.photos:
+        return score_photos(args.photos)
+    everything = ([] if args.arm else SCENARIOS + FRESH) + PHYSICAL + FRUIT
     try:
         with ThreadPoolExecutor(len(everything)) as pool:
             results = list(pool.map(play, everything * args.runs))
@@ -221,10 +305,11 @@ def main():
     passed = sum(ok for _, ok, *_ in results)
     cost = sum(r.input_tokens * PRICE_IN + r.output_tokens * PRICE_OUT for *_, r in results) / 1e6
     print()
-    for title, group in (("Original", SCENARIOS), ("Fresh", FRESH), ("With the arm", PHYSICAL)):
+    for title, group in (("Original", SCENARIOS), ("Fresh", FRESH), ("With the arm", PHYSICAL), ("Apple or tomato", FRUIT)):
         names = {s[0] for s in group}
         oks = [ok for name, ok, *_ in results if name in names]
-        print(f"{title}: {sum(oks)} of {len(oks)}")
+        if oks:
+            print(f"{title}: {sum(oks)} of {len(oks)}")
     print(f"{passed} of {len(results)} conversations went as expected. {MODEL}, about ${cost:.2f}.")
     raise SystemExit(passed != len(results))
 

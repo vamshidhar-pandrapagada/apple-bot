@@ -1,4 +1,6 @@
 """The robot's ask-or-act brain. Claude picks one action per step: ask, open or finish."""
+import base64
+import io
 import json
 from dataclasses import dataclass, field
 
@@ -58,6 +60,29 @@ SCHEMA = {
 }
 
 
+LOOK = """{photos} from a home robot's camera, looking into an open kitchen cabinet. Each numbered box is round one thing on the shelf. The robot is looking for: {item}.
+
+Fill in the fields like this:
+- names: what each thing is, in number order, one or two everyday words each. If you can't tell, write "something unclear".
+- pick: the number of the box holding the item the robot is looking for, or null if none does or you can't be sure. The robot will pick up whatever you choose and hand it to a person, so a lookalike is worse than nothing.
+- look_again: true if you picked nothing but one of the things might still be the item, for example because the side that would show what it is is turned away. The robot then takes a photo from another side, if it can. False if you can tell that none of them is the item."""
+
+ONE_PHOTO = "This photo is"
+MORE_PHOTOS = ("These photos show the same shelf from different sides. A number marks the same thing in every photo, "
+               "and a thing may be hidden in some of them. They are")
+
+LOOK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "names": {"type": "array", "items": {"type": "string"}},
+        "pick": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "look_again": {"type": "boolean"},
+    },
+    "required": ["names", "pick", "look_again"],
+    "additionalProperties": False,
+}
+
+
 class BrainError(RuntimeError):
     """The model gave no usable decision."""
 
@@ -78,6 +103,7 @@ class Step:
     pull: float = 0.0
     film: list[str] = field(default_factory=list)
     views: list[dict] = field(default_factory=list)
+    took: str | None = None
 
     @property
     def waiting(self) -> bool:
@@ -103,37 +129,56 @@ class Robot:
             raise BrainError("The robot kept going without checking in, so I stopped it.")
         try:
             step = self._decide()
+            if step.action == "open":
+                result = self.kitchen.open(step.cabinet, step.looking_for,
+                                           lambda things, photos: self.recognise(step.looking_for, len(things), photos))
+                step.inside, step.outcome, step.film = result.inside, result.outcome, result.film
+                step.angle, step.closed_again, step.item = result.angle, result.closed_again, result.item
+                step.pull, step.views, step.took = result.pull, result.views, result.took
+                self.messages.append({"role": "user", "content": result.report})
         except Exception:
             del self.messages[before:]  # so the same step can be retried
             raise
         self.steps_alone += 1
-        if step.action == "open":
-            result = self.kitchen.open(step.cabinet, step.looking_for)
-            step.inside, step.outcome, step.film = result.inside, result.outcome, result.film
-            step.angle, step.closed_again, step.item = result.angle, result.closed_again, result.item
-            step.pull, step.views = result.pull, result.views
-            self.messages.append({"role": "user", "content": result.report})
         return step
 
-    def _decide(self) -> Step:
+    def recognise(self, item: str, count: int, photos) -> tuple[int | None, list[str], bool]:
+        """Show Claude the numbered photos. Returns which thing is the item, counting from 0, what each one is,
+        and whether another angle might settle it."""
+        content = []
+        for photo in photos:
+            out = io.BytesIO()
+            photo.save(out, "PNG")
+            data = base64.b64encode(out.getvalue()).decode()
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
+        text = LOOK.format(item=item, photos=ONE_PHOTO if len(photos) == 1 else MORE_PHOTOS)
+        seen, _ = self._ask(LOOK_SCHEMA, messages=[{"role": "user", "content": [*content, {"type": "text", "text": text}]}])
+        pick, names = seen["pick"], seen["names"]
+        if len(names) != count or pick is not None and not 1 <= pick <= count:
+            raise BrainError("The model's answer about the photo did not match what was in it.")
+        return None if pick is None else pick - 1, names, seen["look_again"]
+
+    def _ask(self, schema: dict, **request) -> tuple[dict, list]:
         response = self.client.beta.messages.create(
             model=MODEL,
             max_tokens=8000,
-            system=SYSTEM,
-            messages=self.messages,
-            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
+            **request,
         )
         self.input_tokens += response.usage.input_tokens
         self.output_tokens += response.usage.output_tokens
         if response.stop_reason != "end_turn":
             raise BrainError(f"No usable decision from the model ({response.stop_reason}).")
-        decision = json.loads([b.text for b in response.content if b.type == "text"][-1])
+        return json.loads([b.text for b in response.content if b.type == "text"][-1]), response.content
+
+    def _decide(self) -> Step:
+        decision, content = self._ask(SCHEMA, system=SYSTEM, messages=self.messages)
         step = Step(**decision)
         if step.action == "open" and step.cabinet is None:
             raise BrainError("The model chose to open a cabinet but did not say which.")
         if step.action != "open":
             step.cabinet = None
-        self.messages.append({"role": "assistant", "content": response.content})
+        self.messages.append({"role": "assistant", "content": content})
         return step
