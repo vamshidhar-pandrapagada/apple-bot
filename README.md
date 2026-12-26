@@ -8,7 +8,7 @@ Ask a simulated kitchen robot for an apple. It works out which of 12 closed cabi
 
 I built this to start learning about physical AI. I directed and tested it, and Claude Code wrote the code. Everything happens in a simulation: there is no real robot, and the arm's movements are programmed, not learned.
 
-**Contents:** [The idea](#the-idea) · [Who does what](#who-does-what) · [One errand, start to finish](#one-errand-start-to-finish) · [What gets handed over](#what-gets-handed-over) · [How it works out what went wrong](#how-it-works-out-what-went-wrong) · [How it sees](#how-it-sees) · [Try it](#try-it) · [How well it works](#how-well-it-works) · [What is real and what is pretend](#what-is-real-and-what-is-pretend) · [The files](#the-files) · [Credits](#credits)
+**Contents:** [The idea](#the-idea) · [Who does what](#who-does-what) · [One errand, start to finish](#one-errand-start-to-finish) · [What gets handed over](#what-gets-handed-over) · [How it works out what went wrong](#how-it-works-out-what-went-wrong) · [How it sees](#how-it-sees) · [Try it](#try-it) · [How well it works](#how-well-it-works) · [What is real and what is pretend](#what-is-real-and-what-is-pretend) · [The files](#the-files) · [Credits](#credits) · [Licence](#licence)
 
 ## The idea
 
@@ -207,3 +207,9 @@ uv run evaluate.py               # all 34 scripted conversations (paid)
 - **[MuJoCo](https://mujoco.org)**, the physics engine, from Google DeepMind.
 - **The Franka Panda arm model** in `panda/`, from Google DeepMind's [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), under the Apache 2.0 licence (see `panda/LICENSE`). `door.py` changes its gripper force and fingertip shape when loading it. The real arm is made by Franka.
 - **[Claude](https://claude.com)**, from Anthropic: the robot's mind and, as Claude Code, the writer of the program.
+
+## Licence
+
+The code in this repository is under the [MIT licence](LICENSE): you may use, change and share it, as long as you keep the copyright notice.
+
+The arm model in `panda/` is not mine. It stays under its own [Apache 2.0 licence](panda/LICENSE).
