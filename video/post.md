@@ -10,12 +10,14 @@ Here's what happens behind the scenes when a handle is slippery (level 2 in the 
 
 The AI never moves the arm. It decides what to do and what to ask.
 
-Jammed doors, a wet apple and a dark kitchen work much the same way. If it can't tell apple from tomato, it looks again from another angle.
+If it can't tell apple from tomato, it looks again from another angle.
 
 The arm's movements are programmed, not learned. The video shows real test runs, trimmed and sped up, on a redrawn app screen. I directed and tested it; Claude Code wrote the code.
 
-Next, I want to work on dexterity, where it gets really hard, by programming a small toy robot. Which one would you start with?
+Next, I want to try this on a small real robot. It works well in simulation, but a small arm has less reach and strength, and real cameras deal with glare and shadows. Real-world dexterity will be a fun challenge, and I'm just getting started.
 
-I built this with MuJoCo, Google DeepMind's free physics simulator for robots, and its model of the Franka Panda, a real research arm. The AI is Claude, from Anthropic.
+Which small robot would you start with?
+
+I built this with MuJoCo, Google DeepMind's free physics simulator, and its model of the Franka Panda, a real research arm. The AI is Claude, from Anthropic.
 
 #PhysicalAI #Robotics #LearningInPublic
