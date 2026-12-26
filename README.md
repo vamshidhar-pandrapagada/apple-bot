@@ -146,7 +146,17 @@ Every step the robot takes is one paid request, and so is every look at a shelf 
 
 In the page, click a cabinet to hide the apple there and say "Get me an apple". Then use **Make it awkward** to cause trouble: an oily handle, a jammed door, a handle that isn't where the plan says, a dark kitchen, a wet apple, a tomato beside the apple, or a tomato instead of it. When the robot asks for help, choose something under **Lend a hand** and tell it. Each choice does only what it says, so the wrong help changes nothing.
 
-The server only listens on your own computer. It has no login, so don't put it on the internet: anyone who reached it could spend your Claude credit.
+**You against Claude: who predicts the physics better?**
+
+```bash
+uv run lab/predict.py                # the quiz: 12 apples, will the robot carry or drop each one? Free
+uv run lab/predict.py --show         # exactly what Claude is told. Free, but it lists the questions
+uv run lab/predict.py --ask-claude   # collects Claude's guesses. Paid: 6 requests, which cost me about $0.17
+```
+
+Open the quiz at http://127.0.0.1:8715 and lock in your guesses. Once Claude has answered too, the simulator runs each question and marks you both. Claude takes it two ways: with the settings alone, and with the runs in your grip lab notebook as well. So play with the grip lab first, or the second Claude has nothing extra to go on.
+
+The robot's server only listens on your own computer. It has no login, so don't put it on the internet: anyone who reached it could spend your Claude credit.
 
 ## How well it works
 
@@ -198,7 +208,7 @@ uv run evaluate.py               # all 34 scripted conversations (paid)
 | `server.py`, `index.html` | The page you talk to |
 | `evaluate.py` | The paid tests |
 | `test_door.py`, `test_eyes.py`, `test_offline.py` | The free checks |
-| `lab/` | A small experiment about grip, weight and slipperiness |
+| `lab/` | Two small experiments: a grip lab, and a quiz where you and Claude predict what the robot will do |
 | `video/` | The finished video and the scripts that make it (Mac only). It replays recorded test runs, sped up and trimmed, on a redrawn version of the page |
 | `docs/` | The pictures in this README |
 | `panda/` | The arm model |

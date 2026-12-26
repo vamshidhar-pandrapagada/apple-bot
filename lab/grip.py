@@ -59,7 +59,7 @@ def notes() -> list:
     return json.loads(NOTEBOOK.read_text()) if NOTEBOOK.exists() else []
 
 
-def run(grams: float, friction: float, squeeze: float, guess: str) -> dict:
+def attempt(grams: float, friction: float, squeeze: float) -> dict:
     """One real attempt at picking up the apple from an open cabinet."""
     usual, film = door.GENTLE, Closeup()
     door.GENTLE = squeeze
@@ -69,11 +69,17 @@ def run(grams: float, friction: float, squeeze: float, guess: str) -> dict:
     finally:
         door.GENTLE = usual
         film.close()
-    result = "carried" if r.apple == "fetched" else "dropped"
-    note = {"grams": grams, "friction": friction, "squeeze": squeeze, "guess": guess, "result": result,
-            "weight": round(grams / 1000 * 9.81, 1), "held": round(r.load, 1), "at": time.strftime("%Y-%m-%d %H:%M")}
+    return {"result": "carried" if r.apple == "fetched" else "dropped", "weight": round(grams / 1000 * 9.81, 1),
+            "held": round(r.load, 1), "film": film.frames, "fps": FPS}
+
+
+def run(grams: float, friction: float, squeeze: float, guess: str) -> dict:
+    """An attempt that goes in the notebook."""
+    r = attempt(grams, friction, squeeze)
+    note = {"grams": grams, "friction": friction, "squeeze": squeeze, "guess": guess, "result": r["result"],
+            "weight": r["weight"], "held": r["held"], "at": time.strftime("%Y-%m-%d %H:%M")}
     NOTEBOOK.write_text(json.dumps(notes() + [note], indent=1))
-    return {**note, "film": film.frames, "fps": FPS}
+    return {**note, "film": r["film"], "fps": r["fps"]}
 
 
 class Handler(BaseHTTPRequestHandler):

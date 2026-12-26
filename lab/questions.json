@@ -1,0 +1,14 @@
+[
+ {"grams": 700, "friction": 0.4, "squeeze": 5},
+ {"grams": 650, "friction": 0.7, "squeeze": 6},
+ {"grams": 300, "friction": 0.1, "squeeze": 25},
+ {"grams": 850, "friction": 0.7, "squeeze": 20},
+ {"grams": 650, "friction": 0.6, "squeeze": 10},
+ {"grams": 950, "friction": 0.4, "squeeze": 15},
+ {"grams": 350, "friction": 0.05, "squeeze": 25},
+ {"grams": 850, "friction": 0.15, "squeeze": 30},
+ {"grams": 450, "friction": 0.8, "squeeze": 8},
+ {"grams": 1000, "friction": 0.8, "squeeze": 8},
+ {"grams": 600, "friction": 0.35, "squeeze": 15},
+ {"grams": 250, "friction": 0.1, "squeeze": 35}
+]

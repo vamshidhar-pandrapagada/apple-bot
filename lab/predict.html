@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Experiment 7: You against Claude</title>
+<style>
+  :root { --wall:#d9e4ea; --door:#2f5d73; --ink:#16303c; --muted:#4a6875; --glow:#ffb627; --line:#b9cad3; --right:#1d6b3f; --wrong:#a8281f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; color:var(--ink); background:var(--wall); }
+  main { max-width:860px; margin:0 auto; padding:24px; display:grid; gap:24px; grid-template-columns:minmax(0,1fr); }
+  h1 { font-size:28px; line-height:1.2; margin:0 0 4px; } h2 { font-size:18px; margin:0 0 8px; } p { margin:0; max-width:70ch; }
+  .muted { color:var(--muted); } [hidden] { display:none !important; }
+  .stage { background:#12262f; border-radius:12px; aspect-ratio:3/2; max-height:56vh; width:100%; position:relative; overflow:hidden; display:grid; place-items:center; color:#cfe0e7; text-align:center; }
+  .stage img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; } .stage p { padding:24px; max-width:40ch; }
+  #said { margin:12px 0 16px; min-height:104px; } #said strong { font-size:20px; display:block; } #said p { margin-top:6px; }
+  button { font:inherit; font-weight:600; padding:10px 14px; border-radius:8px; border:2px solid var(--door); background:transparent; color:var(--door); cursor:pointer; }
+  button[aria-pressed=true] { background:var(--glow); border-color:var(--glow); color:var(--ink); }
+  button.go { width:100%; background:var(--door); color:#fff; } button:disabled { opacity:.45; cursor:default; }
+  button:focus-visible, summary:focus-visible { outline:3px solid var(--glow); outline-offset:2px; }
+  ol { list-style:none; margin:0; padding:0; } li { padding:14px 0; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:10px 20px; align-items:center; justify-content:space-between; }
+  .q { display:grid; grid-template-columns:28px repeat(3,auto); gap:0 18px; font-variant-numeric:tabular-nums; align-items:baseline; } .q small { display:block; color:var(--muted); font-size:13px; } .q b { font-size:18px; }
+  .pick { display:flex; gap:8px; } .marks { display:flex; flex-wrap:wrap; gap:4px 18px; font-size:15px; } .marks small { display:block; color:var(--muted); font-size:13px; }
+  .right { color:var(--right); font-weight:600; } .wrong { color:var(--wrong); font-weight:600; }
+  .scores { display:flex; flex-wrap:wrap; gap:12px 32px; } .scores b { font-size:30px; line-height:1.1; display:block; font-variant-numeric:tabular-nums; }
+  pre { white-space:pre-wrap; font:13px/1.5 ui-monospace, monospace; background:#c9d8e0; padding:12px; border-radius:8px; overflow-wrap:anywhere; } summary { cursor:pointer; font-weight:600; }
+  @media (max-width:520px) { main { padding:16px; } .q { gap:0 12px; } .q b { font-size:16px; } .pick { width:100%; } .pick button { flex:1; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>You against Claude</h1><p class="muted" id="lead"></p></header>
+  <section id="robot" aria-label="The robot" hidden>
+    <div class="stage"><p id="wait"></p><img id="film" alt="The robot hand reaching for the apple" hidden></div>
+    <div id="said" aria-live="polite"></div>
+    <button class="go" id="mark" type="button"></button>
+  </section>
+  <section id="tally" aria-label="Scores" hidden><h2 id="tallyTitle"></h2><div class="scores" id="scores"></div><div id="after"></div></section>
+  <section aria-label="Questions">
+    <h2>The 12 questions</h2>
+    <p class="muted">A normal apple is 150 g with skin at 0.50, and the normal squeeze is 10 newtons per finger. Skin at 0.05 is wet, and 1.00 is rubbery. The robot moves the same way it did in the grip lab.</p>
+    <ol id="list" style="margin-top:12px"></ol>
+    <button class="go" id="lock" type="button" style="margin-top:12px"></button><p id="oops" role="alert" class="wrong" style="margin-top:8px"></p>
+  </section>
+  <section><details><summary>Exactly what Claude is told</summary><p class="muted" style="margin:8px 0">One Claude gets only the settings. The other also gets the runs in your notebook.</p><h2>Settings only</h2><pre id="told1"></pre><h2>With your notebook</h2><pre id="told2"></pre></details></section>
+</main>
+<script>
+const $ = id => document.getElementById(id), WHO = { settings:"Claude, settings only", notebook:"Claude, with your notebook" };
+const make = (tag, text = "", cls = "") => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+let state, mine = [], busy = false;
+const post = async (path, body) => { const a = await fetch(path, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) }), r = await a.json(); if (!a.ok) throw new Error(r.error); return r; };
+const trouble = e => e instanceof TypeError ? "The quiz isn't running. Start it again with: uv run lab/predict.py" : e.message;
+const score = guesses => state.results.filter((r, i) => guesses[i] === r.result).length;
+function lockButton() { const left = state.questions.length - mine.filter(Boolean).length; $("lock").disabled = left > 0; $("lock").textContent = left ? `${left} left to answer` : "Lock in my guesses"; }
+function draw() {
+  const total = state.questions.length, done = state.results.length, locked = !!state.mine;
+  $("lead").textContent = !locked ? "Guess what the robot will do with each apple. Then the physics decides who was right. You can't change your guesses once they're locked in." : !state.ready ? "Your guesses are locked in. Claude hasn't answered yet." : done < total ? "Everyone has answered. Run the questions one at a time to see who was right." : "All 12 are marked.";
+  $("robot").hidden = !locked || !state.ready; $("mark").hidden = done === total; $("mark").disabled = busy; $("mark").textContent = busy ? "The robot is trying…" : `Run question ${done + 1}`;
+  $("lock").hidden = locked; if (!locked) lockButton();
+  $("tally").hidden = !done; $("scores").replaceChildren(); $("after").replaceChildren();
+  if (done) {
+    $("tallyTitle").textContent = done === total ? "Final score" : `Score after ${done} of ${total}`;
+    const add = (name, n) => { const d = make("div"); d.append(make("b", `${n}`), name); $("scores").append(d); };
+    add("You", score(state.mine)); for (const w in WHO) add(WHO[w], score(state.claude[w][0].answers.map(a => a.guess)));
+    if (done === total) {
+      const sum = state.questions.map(q => 2 * q.squeeze * q.friction >= q.grams * .00981 ? "carried" : "dropped"); add("Just doing the sum", score(sum));
+      for (const w in WHO) { const goes = state.claude[w]; $("after").append(make("p", `${WHO[w]} took the quiz ${goes.length} times and got ${goes.map(g => score(g.answers.map(a => a.guess))).join(", ")}. The first go is the one that counts. What it wished it knew: ${goes[0].missing}`)); }
+      $("after").style.cssText = "display:grid;gap:10px;margin-top:14px";
+    }
+  }
+  $("list").replaceChildren(...state.questions.map((q, i) => {
+    const li = make("li"), s = make("div", "", "q"); s.append(make("span", `${i + 1}`, "muted"));
+    for (const [name, v] of [["Weight", `${q.grams} g`], ["Skin", q.friction.toFixed(2)], ["Squeeze", `${q.squeeze} N`]]) { const d = make("div"); d.append(make("small", name), make("b", v)); s.append(d); }
+    li.append(s);
+    if (i < done) { const r = state.results[i].result, m = make("div", "", "marks"), add = (name, g, plain) => { const d = make("div"); d.append(make("small", name), make("span", plain ? g : `${g} ${g === r ? "✓" : "✗"}`, plain ? "" : g === r ? "right" : "wrong")); m.append(d); };
+      add("Physics", r, true); add("You", state.mine[i]); add("Claude", state.claude.settings[0].answers[i].guess); add("Claude + notebook", state.claude.notebook[0].answers[i].guess); li.append(m); }
+    else if (locked) li.append(make("span", `You: ${state.mine[i]}`, "muted"));
+    else { const p = make("div", "", "pick"); for (const [g, t] of [["carried", "Carries it"], ["dropped", "Drops it"]]) { const b = make("button", t); b.type = "button"; b.setAttribute("aria-pressed", mine[i] === g); b.setAttribute("aria-label", `Question ${i + 1}: ${t.toLowerCase()}`); b.onclick = () => { mine[i] = g; [...p.children].forEach(c => c.setAttribute("aria-pressed", c === b)); lockButton(); }; p.append(b); } li.append(p); }
+    return li;
+  }));
+  $("told1").textContent = state.told.settings; $("told2").textContent = state.told.notebook;
+}
+$("lock").onclick = async () => { $("oops").textContent = ""; try { state = await post("/lock", { mine }); draw(); scrollTo(0, 0); } catch (e) { $("oops").textContent = trouble(e); } };
+$("mark").onclick = async () => {
+  busy = true; const i = state.results.length, q = state.questions[i]; $("mark").disabled = true; $("mark").textContent = "The robot is trying…";
+  $("film").hidden = true; $("wait").textContent = "Working out the physics…"; $("said").replaceChildren(make("strong", `Question ${i + 1}: ${q.grams} g, skin ${q.friction.toFixed(2)}, squeeze ${q.squeeze} N`)); $("robot").scrollIntoView({ block:"start" });
+  try {
+    const r = await post("/mark", {}); $("film").hidden = false;
+    for (const f of r.film) { $("film").src = "data:image/jpeg;base64," + f; await new Promise(t => setTimeout(t, 1000 / r.fps / 1.5)); }
+    state = r; const now = r.results[i], says = make("div");
+    says.append(make("strong", `It ${now.result} the apple. You guessed ${r.mine[i]}.`), make("p", `The apple pulls down with ${now.weight} newtons, and the most the fingers held was ${now.held}.`));
+    for (const w in WHO) { const a = r.claude[w][0].answers[i]; says.append(make("p", `${WHO[w]}: ${a.guess}. “${a.why}”`)); }
+    $("said").replaceChildren(says);
+  } catch (e) { $("film").hidden = true; $("wait").textContent = trouble(e); }
+  busy = false; draw();
+};
+(async () => { try { state = await (await fetch("/state")).json(); if (state.results.length) $("wait").textContent = "Run the next question to watch the robot."; else $("wait").textContent = "Run the first question to watch the robot."; draw(); } catch (e) { $("lead").textContent = trouble(e); } })();
+</script>
+</body>
+</html>
