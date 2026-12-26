@@ -4,6 +4,9 @@ Ask a simulated kitchen robot for an apple. It works out which of 12 closed cabi
 
 ![The robot's fingers slid off a slippery handle, and it asks the person to wipe it](docs/slippery-handle.jpg)
 
+https://github.com/user-attachments/assets/3cb4e6f1-b12c-42e2-812b-094a798d05c0
+
+
 **[Watch the video](video/apple-bot-small.mp4)** (1:56, no sound): seven levels, from an easy errand to telling an apple from a tomato. There is also a [sharper copy to download](https://github.com/vamshidhar-pandrapagada/apple-bot/raw/main/video/apple-bot.mp4) (26 MB).
 
 I built this to start learning about physical AI. I directed and tested it, and Claude Code wrote the code. Everything happens in a simulation: there is no real robot, and the arm's movements are programmed, not learned.
