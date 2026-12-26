@@ -20,4 +20,6 @@ Which small robot would you start with?
 
 I built this with MuJoCo, Google DeepMind's free physics simulator, and its model of the Franka Panda, a real research arm. The AI is Claude, from Anthropic.
 
+Code and a step-by-step diagram: https://github.com/vamshidhar-pandrapagada/apple-bot
+
 #PhysicalAI #Robotics #LearningInPublic
