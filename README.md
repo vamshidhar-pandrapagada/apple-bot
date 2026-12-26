@@ -214,4 +214,4 @@ uv run evaluate.py               # all 34 scripted conversations (paid)
 
 The code in this repository is under the [MIT licence](LICENSE): you may use, change and share it, as long as you keep the copyright notice.
 
-The arm model in `panda/` is not mine. It stays under its own [Apache 2.0 licence](panda/LICENSE).
+The arm model in `panda/` comes from Google DeepMind's MuJoCo Menagerie and stays under its own [Apache 2.0 licence](panda/LICENSE).
