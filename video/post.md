@@ -1,4 +1,4 @@
-I've recently become really interested in physical AI, so I tried a small starter project: a simulated robot arm that fetches an apple from a kitchen.
+I've recently become really interested in physical AI, so I tried a small starter project: a simulated robot arm that fetches an apple from a kitchen. This is a learning project, nothing groundbreaking.
 
 Here's what happens behind the scenes when a handle is slippery (level 2 in the video):
 
@@ -14,7 +14,7 @@ If it can't tell apple from tomato, it looks again from another angle.
 
 The arm's movements are programmed, not learned. The video shows real test runs, trimmed and sped up, on a redrawn app screen. I directed and tested it; Claude Code wrote the code.
 
-Next, I want to try this on a small real robot. It works well in simulation, but a small arm has less reach and strength, and real cameras deal with glare and shadows. Real-world dexterity will be a fun challenge, and I'm just getting started.
+Next, I want to train a robot instead of programming it. I have my eye on NVIDIA's tutorial for teaching Microduck, a small two-legged robot, to walk. After that, I'd love to try a small real arm. Real-world dexterity will be a fun challenge, and I'm just getting started.
 
 Which small robot would you start with?
 
